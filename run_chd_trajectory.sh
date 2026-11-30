@@ -12,12 +12,16 @@
 # TRADIUS_LATER (default 4). Each CUDA chain draws a real low-f structure
 # from timesteps t+/-1..t+/-N.
 #
+# --local-search starts every frame of every phi from STARTING_XYZ via
+# run_gpu_start.sh. The tradius pool is not used. A later phi repeats those
+# frames from the same geometry.
+#
 # --start-from-tradius is for a rerun of an existing results directory: the
 # first frame also draws from the tradius pool already in RESULTS_DIR, and
-# STARTING_XYZ is not used.
+# STARTING_XYZ is not used. It cannot be combined with --local-search.
 #
 # Usage:
-#   ./run_chd_trajectory.sh [--phi 0.5,0.4,0.3] [--start-from-tradius] [description]
+#   ./run_chd_trajectory.sh [--phi 0.5,0.4,0.3] [--start-from-tradius] [--local-search] [description]
 #   ./run_chd_trajectory.sh --help
 #
 # Options:
@@ -27,6 +31,8 @@
 #                 First frame of the first phi starts from the tradius pool
 #                 (same as later frames) instead of STARTING_XYZ. Use when
 #                 RESULTS_DIR already holds a previous dataset.
+#   --local-search
+#                 Every frame starts from STARTING_XYZ. No tradius restart.
 #
 # Environment (defaults shown):
 #   TRAJ=094
@@ -41,7 +47,9 @@
 #   GPU_CHAINS=512
 #   C_TUNING_INITIAL=0.1                  passed as --c-tuning-initial
 #   START_FROM_TRADIUS=0                  if 1, same as --start-from-tradius
-#   STARTING_XYZ=xyz/start.xyz            first frame of the first phi only
+#   LOCAL_SEARCH=0                        if 1, same as --local-search
+#   STARTING_XYZ=xyz/start.xyz            first frame of the first phi, or every
+#                                         frame when LOCAL_SEARCH=1
 #                                         (ignored when START_FROM_TRADIUS=1)
 #   CONFIG=input.toml
 #   EXTRA_RUN_PY_ARGS                     appended after --qmax/--qlen/--c-tuning-initial
@@ -87,6 +95,10 @@ while [[ $# -gt 0 ]]; do
             START_FROM_TRADIUS=1
             shift
             ;;
+        --local-search)
+            LOCAL_SEARCH=1
+            shift
+            ;;
         --)
             shift
             break
@@ -128,6 +140,7 @@ TRADIUS_LATER="${TRADIUS_LATER:-4}"
 GPU_CHAINS="${GPU_CHAINS:-512}"
 C_TUNING_INITIAL="${C_TUNING_INITIAL:-0.1}"
 START_FROM_TRADIUS="${START_FROM_TRADIUS:-0}"
+LOCAL_SEARCH="${LOCAL_SEARCH:-0}"
 STARTING_XYZ="${STARTING_XYZ:-xyz/start.xyz}"
 CONFIG="${CONFIG:-input.toml}"
 USER_EXTRA_RUN_PY_ARGS="${EXTRA_RUN_PY_ARGS:-}"
@@ -158,6 +171,14 @@ if [[ ! "$TRADIUS_LATER" =~ ^[0-9]+$ || "$TRADIUS_LATER" -lt 1 ]]; then
 fi
 if [[ "$START_FROM_TRADIUS" != "0" && "$START_FROM_TRADIUS" != "1" ]]; then
     echo "ERROR: START_FROM_TRADIUS must be 0 or 1 (got $START_FROM_TRADIUS)" >&2
+    exit 1
+fi
+if [[ "$LOCAL_SEARCH" != "0" && "$LOCAL_SEARCH" != "1" ]]; then
+    echo "ERROR: LOCAL_SEARCH must be 0 or 1 (got $LOCAL_SEARCH)" >&2
+    exit 1
+fi
+if [[ "$LOCAL_SEARCH" == "1" && "$START_FROM_TRADIUS" == "1" ]]; then
+    echo "ERROR: --local-search and --start-from-tradius cannot be used together" >&2
     exit 1
 fi
 if [[ "$START_FROM_TRADIUS" != "1" && ! -f "$STARTING_XYZ" ]]; then
@@ -220,10 +241,13 @@ echo "  TOP_N:       $TOP_N"
 if [[ -n "$ARCHIVE_TOP_M" ]]; then
     echo "  npz archive: ${RESULTS_DIR}/trajectory.npz  (archive_top_m=$ARCHIVE_TOP_M)"
 fi
-echo "  tradius:     first phi=$TRADIUS_FIRST  later phi=$TRADIUS_LATER  (START_FROM_TRADIUS_RANDOM)"
-if [[ "$START_FROM_TRADIUS" == "1" ]]; then
+if [[ "$LOCAL_SEARCH" == "1" ]]; then
+    echo "  start:       $STARTING_XYZ  (every frame, local search)"
+elif [[ "$START_FROM_TRADIUS" == "1" ]]; then
+    echo "  tradius:     first phi=$TRADIUS_FIRST  later phi=$TRADIUS_LATER  (START_FROM_TRADIUS_RANDOM)"
     echo "  first start: tradius pool N=$TRADIUS_FIRST  (phi=$first_phi frame=$first_step, previous dataset)"
 else
+    echo "  tradius:     first phi=$TRADIUS_FIRST  later phi=$TRADIUS_LATER  (START_FROM_TRADIUS_RANDOM)"
     echo "  first start: $STARTING_XYZ  (phi=$first_phi frame=$first_step only)"
 fi
 echo "  config:      $CONFIG"
@@ -246,11 +270,15 @@ for phi in "${PHI_LIST[@]}"; do
     else
         radius="$TRADIUS_LATER"
     fi
-    echo "=== phi (tuning_ratio_target)=$phi  TRADIUS_N=$radius ==="
+    if [[ "$LOCAL_SEARCH" == "1" ]]; then
+        echo "=== phi (tuning_ratio_target)=$phi  local search STARTING_XYZ=$STARTING_XYZ ==="
+    else
+        echo "=== phi (tuning_ratio_target)=$phi  TRADIUS_N=$radius ==="
+    fi
     for step in $(seq "$STEP_START" "$STEP_END"); do
         ts=$(printf '%02d' "$((10#$step))")
         target="xyz/target_traj${TRAJ}/target_${ts}.xyz"
-        if [[ "$START_FROM_TRADIUS" != "1" && "$phi_index" -eq 0 && "$ts" == "$first_step" ]]; then
+        if [[ "$LOCAL_SEARCH" == "1" || ( "$START_FROM_TRADIUS" != "1" && "$phi_index" -eq 0 && "$ts" == "$first_step" ) ]]; then
             echo "--- phi=$phi frame=$ts  run_gpu_start.sh  STARTING_XYZ=$STARTING_XYZ ---"
             STARTING_XYZ="$STARTING_XYZ" TARGET_FILE="$target" \
                 "$REPO_ROOT/scripts/bash/run_gpu_start.sh" "$ts" "$EXCITATION" "$phi"
