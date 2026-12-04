@@ -2,7 +2,7 @@
 # Reduce a CHD trajectory results directory to C1-C6 and two dihedral time
 # series, then write the three-panel figure against the VMD target.
 # A second directory, if given, is drawn first so it sits behind the first,
-# at partial opacity. The first directory's points are slightly smaller.
+# at partial opacity. Both series use the same point size.
 #
 # Usage:
 #   ./analyse_and_plot_trajectory_results.sh <results_dir> [results_dir2]
@@ -31,7 +31,6 @@
 #   TIME_FILE=chd_results/time.dat
 #   TRAJ                  parsed from results_chd_traj_<digits> in the directory name
 #   OVERLAY_ALPHA=0.65    opacity of the second directory (0 invisible, 1 opaque)
-#   PS_FRONT=0.6          point size of the first directory when a second is given
 #
 # Both directories must name the same trajectory unless TRAJ is set.
 # Target curves (existing filenames, including the dihdral spelling):
@@ -44,7 +43,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
 usage() {
-    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { usage; exit 0; }
@@ -308,10 +307,8 @@ if [[ -n "$RESULTS_DIR2" ]]; then
     export BOND_DIH_OVERLAY2="$DIH1_CSV2"
     export BOND_DIH_OVERLAY3="$DIH2_CSV2"
     export OVERLAY_ALPHA
-    PS_FRONT="${PS_FRONT:-0.6}"
-    export PS_FRONT
 else
-    unset BOND_DIH_OVERLAY1 BOND_DIH_OVERLAY2 BOND_DIH_OVERLAY3 PS_FRONT
+    unset BOND_DIH_OVERLAY1 BOND_DIH_OVERLAY2 BOND_DIH_OVERLAY3
 fi
 
 W=4 H=4 RELH1=0.33 RELH2=0.33 RELH3=0.34 \
