@@ -25,7 +25,9 @@
 # analysis/. The comparison figure is written only into the first directory.
 #
 # Environment (defaults shown):
-#   TOPM=200
+#   TOPM=200              used when TOPM1 or TOPM2 is unset
+#   TOPM1                 topM for the first results directory (default: TOPM)
+#   TOPM2                 topM for the second results directory (default: TOPM)
 #   TIME_FILE=chd_results/time.dat
 #   TRAJ                  parsed from results_chd_traj_<digits> in the directory name
 #   OVERLAY_ALPHA=0.65    opacity of the second directory (0 invisible, 1 opaque)
@@ -42,7 +44,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
 usage() {
-    sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { usage; exit 0; }
@@ -100,11 +102,21 @@ if [[ $# -eq 2 ]]; then
 fi
 
 TOPM="${TOPM:-200}"
+TOPM1="${TOPM1:-$TOPM}"
+TOPM2="${TOPM2:-$TOPM}"
 TIME_FILE="${TIME_FILE:-chd_results/time.dat}"
 
-if [[ ! "$TOPM" =~ ^[0-9]+$ || "$TOPM" -lt 1 ]]; then
-    echo "ERROR: TOPM must be an integer >= 1 (got $TOPM)" >&2
-    exit 1
+require_topm() {
+    local name=$1
+    local value=$2
+    if [[ ! "$value" =~ ^[0-9]+$ || "$value" -lt 1 ]]; then
+        echo "ERROR: $name must be an integer >= 1 (got $value)" >&2
+        exit 1
+    fi
+}
+require_topm TOPM1 "$TOPM1"
+if [[ -n "$RESULTS_DIR2" ]]; then
+    require_topm TOPM2 "$TOPM2"
 fi
 
 if [[ -n "$RESULTS_DIR2" ]]; then
@@ -160,9 +172,9 @@ fi
 ANALYSIS1="${RESULTS_DIR1}/analysis"
 mkdir -p "$ANALYSIS1"
 
-BOND_CSV="${ANALYSIS1}/topM_geometry_bond-0-5_topM-${TOPM}.csv"
-DIH1_CSV="${ANALYSIS1}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM}.csv"
-DIH2_CSV="${ANALYSIS1}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM}.csv"
+BOND_CSV="${ANALYSIS1}/topM_geometry_bond-0-5_topM-${TOPM1}.csv"
+DIH1_CSV="${ANALYSIS1}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM1}.csv"
+DIH2_CSV="${ANALYSIS1}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM1}.csv"
 figure_name="figure_$(basename "$RESULTS_DIR1")"
 if [[ -n "$RESULTS_DIR2" ]]; then
     figure_name="${figure_name}_comparison"
@@ -173,16 +185,16 @@ OUTBASE="figure_trajectory"
 if [[ -n "$RESULTS_DIR2" ]]; then
     ANALYSIS2="${RESULTS_DIR2}/analysis"
     mkdir -p "$ANALYSIS2"
-    BOND_CSV2="${ANALYSIS2}/topM_geometry_bond-0-5_topM-${TOPM}.csv"
-    DIH1_CSV2="${ANALYSIS2}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM}.csv"
-    DIH2_CSV2="${ANALYSIS2}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM}.csv"
+    BOND_CSV2="${ANALYSIS2}/topM_geometry_bond-0-5_topM-${TOPM2}.csv"
+    DIH1_CSV2="${ANALYSIS2}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM2}.csv"
+    DIH2_CSV2="${ANALYSIS2}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM2}.csv"
 fi
 
 echo "=== Trajectory analysis ==="
 echo "  results:  $RESULTS_DIR1"
 echo "  analysis: $ANALYSIS1"
 echo "  traj:     $TRAJ"
-echo "  topM:     $TOPM"
+echo "  topM:     $TOPM1"
 echo "  time:     $TIME_FILE"
 if [[ -n "$ARCHIVE1" ]]; then
     echo "  source:   $ARCHIVE1"
@@ -191,6 +203,7 @@ else
 fi
 if [[ -n "$RESULTS_DIR2" ]]; then
     echo "  overlay:  $RESULTS_DIR2"
+    echo "  overlay topM: $TOPM2"
     echo "  alpha:    $OVERLAY_ALPHA"
     if [[ -n "$ARCHIVE2" ]]; then
         echo "  overlay source: $ARCHIVE2"
@@ -203,13 +216,14 @@ run_geometry() {
     local results_dir=$1
     local archive=$2
     local analysis=$3
-    shift 3
+    local top_m=$4
+    shift 4
     local archive_args=()
     if [[ -n "$archive" ]]; then
         archive_args+=(--archive "$archive")
     fi
     "$PYTHON" "$REPO_ROOT/scripts/python/topM_geometry_statistics.py" "$results_dir" \
-        --skip-closest --recompute --topM "$TOPM" \
+        --skip-closest --recompute --topM "$top_m" \
         --time-units fs --time-origin 0 --time-file "$TIME_FILE" \
         --output-dir "$analysis" \
         "${archive_args[@]}" \
@@ -220,7 +234,8 @@ write_coords() {
     local results_dir=$1
     local archive=$2
     local analysis=$3
-    "$PYTHON" - "$results_dir" "$archive" "$TOPM" "$TIME_FILE" "$analysis" "$REPO_ROOT" "$TARGET_GEOM_DIR" <<'PY'
+    local top_m=$4
+    "$PYTHON" - "$results_dir" "$archive" "$top_m" "$TIME_FILE" "$analysis" "$REPO_ROOT" "$TARGET_GEOM_DIR" <<'PY'
 import os
 import sys
 
@@ -244,19 +259,21 @@ reduce_one() {
     local results_dir=$1
     local archive=$2
     local analysis=$3
-    run_geometry "$results_dir" "$archive" "$analysis" --bond 0 5
-    run_geometry "$results_dir" "$archive" "$analysis" --dihedral 0 1 4 5
-    run_geometry "$results_dir" "$archive" "$analysis" --dihedral 1 2 3 4
-    write_coords "$results_dir" "$archive" "$analysis"
+    local top_m=$4
+    run_geometry "$results_dir" "$archive" "$analysis" "$top_m" --bond 0 5
+    run_geometry "$results_dir" "$archive" "$analysis" "$top_m" --dihedral 0 1 4 5
+    run_geometry "$results_dir" "$archive" "$analysis" "$top_m" --dihedral 1 2 3 4
+    write_coords "$results_dir" "$archive" "$analysis" "$top_m"
 }
 
 TARGET_GEOM_DIR="${REPO_ROOT}/xyz/target_traj${TRAJ}"
-reduce_one "$RESULTS_DIR1" "$ARCHIVE1" "$ANALYSIS1"
+reduce_one "$RESULTS_DIR1" "$ARCHIVE1" "$ANALYSIS1" "$TOPM1"
 if [[ -n "$RESULTS_DIR2" ]]; then
     echo "=== Overlay trajectory analysis ==="
     echo "  results:  $RESULTS_DIR2"
     echo "  analysis: $ANALYSIS2"
-    reduce_one "$RESULTS_DIR2" "$ARCHIVE2" "$ANALYSIS2"
+    echo "  topM:     $TOPM2"
+    reduce_one "$RESULTS_DIR2" "$ARCHIVE2" "$ANALYSIS2" "$TOPM2"
 fi
 
 traj_num=$((10#$TRAJ))
