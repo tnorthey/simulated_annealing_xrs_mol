@@ -22,6 +22,13 @@
 # - VMD bond .dat (if present)
 # - dihedral1.csv (excluding header) and dihedral2.csv (excluding header)
 # - dihedral ref files (DATA2B/DATA3B) if provided
+# - overlay files below, if provided
+#
+# Optional overlay series (same schema as the primary results, drawn by gnuplot
+# with OVERLAY_ALPHA, default 0.65). Absolute or repo-relative:
+#   BOND_DIH_OVERLAY1=/path/to/bond_stats.csv
+#   BOND_DIH_OVERLAY2=/path/to/dihedral1.csv
+#   BOND_DIH_OVERLAY3=/path/to/dihedral2.csv
 #
 # Requires: gnuplot 5.4+, pdflatex
 
@@ -83,6 +90,12 @@ TMP_NORM_D2="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d2.csv"
 TMP_NORM_D3="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d3.csv"
 TMP_NORM_D2B="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d2b.csv"
 TMP_NORM_D3B="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d3b.csv"
+TMP_OVERLAY_WS="${ROOT}/scripts/gnuplot/_tmp_bond3stack_overlay_ws.dat"
+TMP_RETIME_OVERLAY="${ROOT}/scripts/gnuplot/_tmp_bond3stack_retime_overlay.dat"
+TMP_NORM_D2O="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d2o.csv"
+TMP_NORM_D3O="${ROOT}/scripts/gnuplot/_tmp_bond3stack_norm_d3o.csv"
+TMP_RETIME_D2O="${ROOT}/scripts/gnuplot/_tmp_bond3stack_retime_d2o.csv"
+TMP_RETIME_D3O="${ROOT}/scripts/gnuplot/_tmp_bond3stack_retime_d3o.csv"
 
 if [[ "$CSV_IN" != /* ]]; then CSV_IN="${ROOT}/${CSV_IN}"; fi
 if [[ "$VMD_IN" != /* && "$VMD_IN" != "-" && "$VMD_IN" != "none" ]]; then VMD_IN="${ROOT}/${VMD_IN}"; fi
@@ -118,6 +131,34 @@ if [[ -n "$D3B_POS" ]]; then
   [[ "$D3B_POS" == /* ]] || D3B_POS="${ROOT}/${D3B_POS}"
   DATA3B_FILE="$D3B_POS"
   DATA3B_ARG="DATA3B='${DATA3B_FILE}';"
+fi
+
+abs_path() {
+  local p=$1
+  if [[ "$p" == /* ]]; then
+    printf '%s\n' "$p"
+  else
+    printf '%s\n' "${ROOT}/${p}"
+  fi
+}
+
+OVERLAY1_FILE=""
+OVERLAY2_FILE=""
+OVERLAY3_FILE=""
+if [[ -n "${BOND_DIH_OVERLAY1:-}" ]]; then
+  OVERLAY1_FILE="$(abs_path "$BOND_DIH_OVERLAY1")"
+fi
+if [[ -n "${BOND_DIH_OVERLAY2:-}" ]]; then
+  OVERLAY2_FILE="$(abs_path "$BOND_DIH_OVERLAY2")"
+fi
+if [[ -n "${BOND_DIH_OVERLAY3:-}" ]]; then
+  OVERLAY3_FILE="$(abs_path "$BOND_DIH_OVERLAY3")"
+fi
+if [[ -n "${OVERLAY_ALPHA:-}" ]]; then
+  if ! awk -v a="$OVERLAY_ALPHA" 'BEGIN { exit !(a ~ /^([0-9]+([.][0-9]+)?|[.][0-9]+)$/ && a+0 >= 0 && a+0 <= 1) }'; then
+    echo "ERROR: OVERLAY_ALPHA must be a number between 0 and 1 (got $OVERLAY_ALPHA)" >&2
+    exit 1
+  fi
 fi
 
 if [[ ! -s "$CSV_IN" ]]; then echo "ERROR: bond CSV not found or empty: $CSV_IN" >&2; exit 1; fi
@@ -246,6 +287,16 @@ if [[ -n "$DATA3B_FILE" ]]; then
   DATA3B_FILE="$TMP_NORM_D3B"
   DATA3B_ARG="DATA3B='${DATA3B_FILE}';"
 fi
+if [[ -n "$OVERLAY2_FILE" ]]; then
+  if [[ ! -s "$OVERLAY2_FILE" ]]; then echo "ERROR: dihedral overlay 1 not found or empty: $OVERLAY2_FILE" >&2; exit 1; fi
+  normalize_dihedral_to_csv3 "$OVERLAY2_FILE" "$TMP_NORM_D2O"
+  OVERLAY2_FILE="$TMP_NORM_D2O"
+fi
+if [[ -n "$OVERLAY3_FILE" ]]; then
+  if [[ ! -s "$OVERLAY3_FILE" ]]; then echo "ERROR: dihedral overlay 2 not found or empty: $OVERLAY3_FILE" >&2; exit 1; fi
+  normalize_dihedral_to_csv3 "$OVERLAY3_FILE" "$TMP_NORM_D3O"
+  OVERLAY3_FILE="$TMP_NORM_D3O"
+fi
 
 count_vmd_rows_maybe_header() {
   # Count data rows in whitespace 2-col file; skip header if first row non-numeric.
@@ -290,6 +341,20 @@ PLOT_D2="$D2_IN"
 PLOT_D3="$D3_IN"
 PLOT_D2B=""
 PLOT_D3B=""
+PLOT_O1=""
+PLOT_O2=""
+PLOT_O3=""
+if [[ -n "$OVERLAY1_FILE" ]]; then
+  if [[ ! -s "$OVERLAY1_FILE" ]]; then echo "ERROR: bond overlay CSV not found or empty: $OVERLAY1_FILE" >&2; exit 1; fi
+  tail -n +2 "$OVERLAY1_FILE" | tr -d '\r' | awk -F',' 'NF>=3 {gsub(/^[ \t]+|[ \t]+$/,"",$1); print $1, $2, $3}' > "$TMP_OVERLAY_WS"
+  if [[ ! -s "$TMP_OVERLAY_WS" ]]; then
+    echo "ERROR: no bond overlay data rows after header in: $OVERLAY1_FILE" >&2
+    exit 1
+  fi
+  PLOT_O1="$TMP_OVERLAY_WS"
+fi
+if [[ -n "$OVERLAY2_FILE" ]]; then PLOT_O2="$OVERLAY2_FILE"; fi
+if [[ -n "$OVERLAY3_FILE" ]]; then PLOT_O3="$OVERLAY3_FILE"; fi
 if [[ "$VMD_IN" != "-" && "$VMD_IN" != "none" ]]; then
   if [[ ! -s "$VMD_IN" ]]; then echo "ERROR: VMD file not found or empty: $VMD_IN" >&2; exit 1; fi
   PLOT_VMD="$VMD_IN"
@@ -333,6 +398,27 @@ if [[ -n "$TIME_IN" ]]; then
       exit 1
     fi
   fi
+  if [[ -n "$PLOT_O1" ]]; then
+    no1=$(awk 'NF{n++} END{print n+0}' "$PLOT_O1")
+    if [[ "$nt" -ne "$no1" ]]; then
+      echo "ERROR: time file line count ($nt) must match bond overlay rows ($no1)." >&2
+      exit 1
+    fi
+  fi
+  if [[ -n "$PLOT_O2" ]]; then
+    no2=$(count_csv_rows_maybe_header "$PLOT_O2")
+    if [[ "$nt" -ne "$no2" ]]; then
+      echo "ERROR: time file line count ($nt) must match dihedral overlay 1 rows ($no2)." >&2
+      exit 1
+    fi
+  fi
+  if [[ -n "$PLOT_O3" ]]; then
+    no3=$(count_csv_rows_maybe_header "$PLOT_O3")
+    if [[ "$nt" -ne "$no3" ]]; then
+      echo "ERROR: time file line count ($nt) must match dihedral overlay 2 rows ($no3)." >&2
+      exit 1
+    fi
+  fi
   if [[ -n "$PLOT_VMD" ]]; then
     nv=$(count_vmd_rows_maybe_header "$PLOT_VMD")
     if [[ "$nt" -ne "$ns" || "$nt" -ne "$nv" ]]; then
@@ -364,6 +450,18 @@ if [[ -n "$TIME_IN" ]]; then
   if [[ -n "$PLOT_D3B" ]]; then
     retime_csv_with_time "$PLOT_D3B" "$TMP_RETIME_D3B"
     PLOT_D3B="$TMP_RETIME_D3B"
+  fi
+  if [[ -n "$PLOT_O1" ]]; then
+    paste -d' ' "$TMP_TIME_NORM" <(awk '{ print $2, $3 }' "$PLOT_O1") > "$TMP_RETIME_OVERLAY"
+    PLOT_O1="$TMP_RETIME_OVERLAY"
+  fi
+  if [[ -n "$PLOT_O2" ]]; then
+    retime_csv_with_time "$PLOT_O2" "$TMP_RETIME_D2O"
+    PLOT_O2="$TMP_RETIME_D2O"
+  fi
+  if [[ -n "$PLOT_O3" ]]; then
+    retime_csv_with_time "$PLOT_O3" "$TMP_RETIME_D3O"
+    PLOT_O3="$TMP_RETIME_D3O"
   fi
 
   if [[ -n "$PLOT_D2B" ]]; then DATA2B_ARG="DATA2B='${PLOT_D2B}';"; fi
@@ -414,6 +512,9 @@ GP_VARS+="DATA2=$(gp_quote "${PLOT_D2}");"
 GP_VARS+="DATA3=$(gp_quote "${PLOT_D3}");"
 GP_VARS+="${DATA2B_ARG}"
 GP_VARS+="${DATA3B_ARG}"
+if [[ -n "$PLOT_O1" ]]; then GP_VARS+="DATA1O=$(gp_quote "${PLOT_O1}");"; fi
+if [[ -n "$PLOT_O2" ]]; then GP_VARS+="DATA2O=$(gp_quote "${PLOT_O2}");"; fi
+if [[ -n "$PLOT_O3" ]]; then GP_VARS+="DATA3O=$(gp_quote "${PLOT_O3}");"; fi
 GP_VARS+="OUTBASE=$(gp_quote "${OUTBASE}");"
 
 # Pass-through overrides (set these inline before the command, e.g. W=3 H=4 XLABEL='...').
@@ -439,6 +540,7 @@ gp_add_num Y3MIN; gp_add_num Y3MAX
 gp_add_num SHOW_KEY
 gp_add_num SHADEDERRORS1; gp_add_num SHADEDERRORS2; gp_add_num SHADEDERRORS2B; gp_add_num SHADEDERRORS3; gp_add_num SHADEDERRORS3B
 gp_add_num SHADE_ALPHA
+gp_add_num OVERLAY_ALPHA
 gp_add_str PLOTMODE; gp_add_str PLOTMODE2
 gp_add_str PLOTMODE_DIH; gp_add_str PLOTMODEB_DIH
 gp_add_str NAME1; gp_add_str NAME2

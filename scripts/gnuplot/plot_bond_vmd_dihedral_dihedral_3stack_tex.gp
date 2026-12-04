@@ -2,8 +2,11 @@
 # ------------------------------------------------------------------------------
 # Three stacked panels (shared x-axis):
 #   Panel 1: bond — whitespace DATA1 (time, mean, std, no header) + optional VMD .dat
+#            + optional DATA1O (same schema as DATA1, drawn with OVERLAY_ALPHA)
 #   Panel 2: dihedral A — comma CSV DATA2 + optional DATA2B (same schema as plot_csv_stddev_2stack_tex.gp)
+#            + optional DATA2O (same schema and style as DATA2, drawn with OVERLAY_ALPHA)
 #   Panel 3: dihedral B — comma CSV DATA3 + optional DATA3B
+#            + optional DATA3O (same schema and style as DATA3, drawn with OVERLAY_ALPHA)
 #
 # Piecewise fits (FIT1/FIT2 in 2-stack) are NOT implemented here (v1); use the
 # standalone 2-stack script if you need those overlays.
@@ -24,6 +27,9 @@ if (!exists("DATA2"))      DATA2      = "dihedral1.csv"
 if (!exists("DATA2B"))     DATA2B     = ""
 if (!exists("DATA3"))      DATA3      = "dihedral2.csv"
 if (!exists("DATA3B"))     DATA3B     = ""
+if (!exists("DATA1O"))     DATA1O     = ""
+if (!exists("DATA2O"))     DATA2O     = ""
+if (!exists("DATA3O"))     DATA3O     = ""
 if (!exists("OUTBASE"))    OUTBASE    = "figure_bond_dihedral_3stack"
 
 is_nonempty_file(f) = int(system(sprintf("bash -lc \"test -s '%s' && echo 1 || echo 0\" ", f)))
@@ -39,6 +45,12 @@ HAS2B = (DATA2B ne "") ? is_nonempty_file(DATA2B) : 0
 HAS3B = (DATA3B ne "") ? is_nonempty_file(DATA3B) : 0
 if ((DATA2B ne "") && !HAS2B) { print sprintf("ERROR: DATA2B missing or empty: %s", DATA2B); exit }
 if ((DATA3B ne "") && !HAS3B) { print sprintf("ERROR: DATA3B missing or empty: %s", DATA3B); exit }
+HAS1O = (DATA1O ne "") ? is_nonempty_file(DATA1O) : 0
+HAS2O = (DATA2O ne "") ? is_nonempty_file(DATA2O) : 0
+HAS3O = (DATA3O ne "") ? is_nonempty_file(DATA3O) : 0
+if ((DATA1O ne "") && !HAS1O) { print sprintf("ERROR: DATA1O missing or empty: %s", DATA1O); exit }
+if ((DATA2O ne "") && !HAS2O) { print sprintf("ERROR: DATA2O missing or empty: %s", DATA2O); exit }
+if ((DATA3O ne "") && !HAS3O) { print sprintf("ERROR: DATA3O missing or empty: %s", DATA3O); exit }
 
 # ---- Panel 1 (bond): column indices ----
 xcol = 1
@@ -114,6 +126,9 @@ if (!exists("NAME2A")) NAME2A  = "Dataset 2"
 if (!exists("NAME2B")) NAME2B  = "Dataset 2B"
 if (!exists("NAME3A")) NAME3A  = "Dataset 3"
 if (!exists("NAME3B")) NAME3B  = "Dataset 3B"
+if (!exists("NAME1O")) NAME1O  = "overlay"
+if (!exists("NAME2O")) NAME2O  = "overlay"
+if (!exists("NAME3O")) NAME3O  = "overlay"
 if (!exists("XLABEL"))  XLABEL  = '$t$ (fs)'
 if (!exists("Y1LABEL")) Y1LABEL = 'Bond (\\AA)'
 if (!exists("Y2LABEL")) Y2LABEL = 'Dihedral 1 (deg)'
@@ -210,6 +225,19 @@ SHADEDERRORS2B = SHADEDERRORS2B + 0
 SHADEDERRORS3  = SHADEDERRORS3  + 0
 SHADEDERRORS3B = SHADEDERRORS3B + 0
 
+# Overlay series reuse the primary color with a cairo alpha byte (#AARRGGBB).
+# Shaded bands keep an opaque RGB and put the combined alpha on the fill.
+if (!exists("OVERLAY_ALPHA")) OVERLAY_ALPHA = 0.65
+OVERLAY_ALPHA = OVERLAY_ALPHA + 0
+if (OVERLAY_ALPHA < 0) OVERLAY_ALPHA = 0
+if (OVERLAY_ALPHA > 1) OVERLAY_ALPHA = 1
+alpha_byte(a) = sprintf("%02x", int(255.0*a + 0.5))
+with_alpha(col, a) = ((substr(col,1,1) eq "#") && (strlen(col) == 7)) ? ("#".alpha_byte(a).substr(col,2,7)) : col
+COL1O = with_alpha(COL1, OVERLAY_ALPHA)
+COL2O = with_alpha(COL2, OVERLAY_ALPHA)
+COL3O = with_alpha(COL3, OVERLAY_ALPHA)
+SHADE_ALPHA_O = SHADE_ALPHA * OVERLAY_ALPHA
+
 if (!exists("SHOW_KEY")) SHOW_KEY = 1
 
 if (exists("XTIC_STEP")) XTIC_STEP = XTIC_STEP + 0
@@ -303,8 +331,30 @@ P2B = E2B .", '".DATA2B."'".SKD."using xcol:(".YEXPR2B.") with @PLOT_WITHDB ls 2
 P3A = E3  .", '".DATA3 ."'".SKD."using xcol:(".YEXPR3 .") with @PLOT_WITHD ls 31 lc rgb COL3 title NAME3A"
 P3B = E3B .", '".DATA3B."'".SKD."using xcol:(".YEXPR3B.") with @PLOT_WITHDB ls 32 lc rgb COL3B title NAME3B"
 
-P2_CMD = "plot ".P2A.(HAS2B ? ", ".P2B : "")
-P3_CMD = "plot ".P3A.(HAS3B ? ", ".P3B : "")
+E2O = "'".DATA2O."'".SKD."using xcol:(".YEXPR2."):sdAcol with yerrorbars lw eblw2 lc rgb COL2O pt -1 notitle"
+E3O = "'".DATA3O."'".SKD."using xcol:(".YEXPR3."):sdAcol with yerrorbars lw eblw3 lc rgb COL3O pt -1 notitle"
+if (SHADEDERRORS2 != 0) E2O = "'".DATA2O."'".SKD."using xcol:(".YLO2."):(".YHI2.") with filledcurves lc rgb COL2 fs transparent solid SHADE_ALPHA_O noborder notitle"
+if (SHADEDERRORS3 != 0) E3O = "'".DATA3O."'".SKD."using xcol:(".YLO3."):(".YHI3.") with filledcurves lc rgb COL3 fs transparent solid SHADE_ALPHA_O noborder notitle"
+P2O = E2O.", '".DATA2O."'".SKD."using xcol:(".YEXPR2.") with @PLOT_WITHD ls 21 lc rgb COL2O title NAME2O"
+P3O = E3O.", '".DATA3O."'".SKD."using xcol:(".YEXPR3.") with @PLOT_WITHD ls 31 lc rgb COL3O title NAME3O"
+
+P2_CMD = "plot ".P2A.(HAS2O ? ", ".P2O : "").(HAS2B ? ", ".P2B : "")
+P3_CMD = "plot ".P3A.(HAS3O ? ", ".P3O : "").(HAS3B ? ", ".P3B : "")
+
+# Panel 1: opaque results, then the same series at OVERLAY_ALPHA, then VMD.
+UX = "(column(CX)*CSV_TSCALE+CSV_TOFF)"
+UY = "(column(CYm))"
+US = "(column(CYs))"
+if (SHADEDERRORS1) E1 = "'".DATA1."' using ".UX.":(".UY."-".US."):(".UY."+".US.") with filledcurves lc rgb COL1 fs transparent solid SHADE_ALPHA noborder notitle"
+if (!SHADEDERRORS1) E1 = "'".DATA1."' using ".UX.":".UY.":".US." with yerrorbars lw eblw1 lc rgb COL1 pt -1 notitle"
+if (SHADEDERRORS1) E1O = "'".DATA1O."' using ".UX.":(".UY."-".US."):(".UY."+".US.") with filledcurves lc rgb COL1 fs transparent solid SHADE_ALPHA_O noborder notitle"
+if (!SHADEDERRORS1) E1O = "'".DATA1O."' using ".UX.":".UY.":".US." with yerrorbars lw eblw1 lc rgb COL1O pt -1 notitle"
+C1  = "'".DATA1."' using ".UX.":".UY." with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1"
+C1O = "'".DATA1O."' using ".UX.":".UY." with @PLOT_WITH1 ls 11 lc rgb COL1O title NAME1O"
+VMD_CLAUSE = "'".DATA_VMD."' using (column(CXv)*VMD_TSCALE+VMD_TOFF):(column(CYv)) with @PLOT_WITH2 ls 12 lc rgb COL2 title NAME2"
+P1_CMD = "plot ".E1.", ".C1
+if (HAS1O) P1_CMD = P1_CMD.", ".E1O.", ".C1O
+if (HAS_VMD) P1_CMD = P1_CMD.", ".VMD_CLAUSE
 
 # ---- Styling (before multiplot; bond uses unset separator) ----
 set border linewidth 1.2
@@ -357,28 +407,7 @@ if (exists("Y1MIN") && exists("Y1MAX")) set yrange [Y1MIN:Y1MAX]
 if (!(exists("Y1MIN") && exists("Y1MAX"))) unset yrange
 
 unset datafile separator
-
-if (SHADEDERRORS1 && HAS_VMD) \
-plot \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)-column(CYs)):(column(CYm)+column(CYs)) with filledcurves lc rgb COL1 fs transparent solid SHADE_ALPHA noborder notitle, \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)) with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1, \
-  DATA_VMD using (column(CXv)*VMD_TSCALE+VMD_TOFF):(column(CYv)) with @PLOT_WITH2 ls 12 lc rgb COL2 title NAME2
-
-if (SHADEDERRORS1 && !HAS_VMD) \
-plot \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)-column(CYs)):(column(CYm)+column(CYs)) with filledcurves lc rgb COL1 fs transparent solid SHADE_ALPHA noborder notitle, \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)) with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1
-
-if (!SHADEDERRORS1 && HAS_VMD) \
-plot \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)):(column(CYs)) with yerrorbars lw eblw1 lc rgb COL1 pt -1 notitle, \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)) with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1, \
-  DATA_VMD using (column(CXv)*VMD_TSCALE+VMD_TOFF):(column(CYv)) with @PLOT_WITH2 ls 12 lc rgb COL2 title NAME2
-
-if (!SHADEDERRORS1 && !HAS_VMD) \
-plot \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)):(column(CYs)) with yerrorbars lw eblw1 lc rgb COL1 pt -1 notitle, \
-  DATA1 using (column(CX)*CSV_TSCALE+CSV_TOFF):(column(CYm)) with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1
+eval P1_CMD
 
 # ---- Panel 2 (middle): dihedral ----
 set datafile separator comma

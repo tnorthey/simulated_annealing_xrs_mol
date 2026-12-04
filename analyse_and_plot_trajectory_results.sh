@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Reduce a CHD trajectory results directory to C1-C6 and two dihedral time
 # series, then write the three-panel figure against the VMD target.
+# A second directory, if given, is drawn on top with the same style at
+# partial opacity.
 #
 # Usage:
-#   ./analyse_and_plot_trajectory_results.sh <results_dir>
-#   ./analyse_and_plot_trajectory_results.sh <results_dir>/trajectory.npz
+#   ./analyse_and_plot_trajectory_results.sh <results_dir> [results_dir2]
+#   ./analyse_and_plot_trajectory_results.sh <results_dir>/trajectory.npz [results_dir2]
 #   ./analyse_and_plot_trajectory_results.sh --help
 #
 # NPZ mode: pass the results directory, or its trajectory.npz. Geometry is read
@@ -15,15 +17,20 @@
 #   topM_geometry_dihedral-0-1-4-5_topM-<N>.csv
 #   topM_geometry_dihedral-1-2-3-4_topM-<N>.csv
 #   matching matplotlib PNGs
-#   figure.pdf
+#   figure_<dirname>.pdf, or figure_<dirname>_comparison.pdf when a second directory is given
 #   figure_trajectory.tex, .aux, .log
 #   coords_table_<timestep>.dat   median, mean, min, max, range for C1-C6, both dihedrals, and carbon Kabsch RMSD
+#
+# A second directory gets the same CSVs, PNGs, and coords tables under its own
+# analysis/. The comparison figure is written only into the first directory.
 #
 # Environment (defaults shown):
 #   TOPM=200
 #   TIME_FILE=chd_results/time.dat
 #   TRAJ                  parsed from results_chd_traj_<digits> in the directory name
+#   OVERLAY_ALPHA=0.65    opacity of the second directory (0 invisible, 1 opaque)
 #
+# Both directories must name the same trajectory unless TRAJ is set.
 # Target curves (existing filenames, including the dihdral spelling):
 #   chd_results/vmd_c1c6_traj${TRAJ}.csv
 #   chd_results/vmd_dihdral0145_traj${TRAJ}.csv
@@ -34,33 +41,61 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
 usage() {
-    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { usage; exit 0; }
 
-if [[ $# -ne 1 ]]; then
-    echo "ERROR: results_dir is required" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "ERROR: one or two results directories are required" >&2
     usage >&2
     exit 1
 fi
 
 PYTHON="${PYTHON:-python3}"
-ARCHIVE=""
-if [[ -f "$1" && "$1" == *.npz ]]; then
-    ARCHIVE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-    RESULTS_DIR="$(cd "$(dirname "$ARCHIVE")" && pwd)"
-elif [[ -d "$1" ]]; then
-    RESULTS_DIR="$(cd "$1" && pwd)"
-    if [[ -f "${RESULTS_DIR}/trajectory.npz" ]]; then
-        chain_xyz="$("$PYTHON" "$REPO_ROOT/modules/trajectory_archive.py" count-chains --results-dir "$RESULTS_DIR")"
-        if [[ "$chain_xyz" == "0" ]]; then
-            ARCHIVE="${RESULTS_DIR}/trajectory.npz"
+
+# Sets RESULTS_DIR and ARCHIVE from a results directory or its trajectory.npz.
+resolve_results() {
+    local arg=$1
+    ARCHIVE=""
+    if [[ -f "$arg" && "$arg" == *.npz ]]; then
+        ARCHIVE="$(cd "$(dirname "$arg")" && pwd)/$(basename "$arg")"
+        RESULTS_DIR="$(cd "$(dirname "$ARCHIVE")" && pwd)"
+    elif [[ -d "$arg" ]]; then
+        RESULTS_DIR="$(cd "$arg" && pwd)"
+        if [[ -f "${RESULTS_DIR}/trajectory.npz" ]]; then
+            local chain_xyz
+            chain_xyz="$("$PYTHON" "$REPO_ROOT/modules/trajectory_archive.py" count-chains --results-dir "$RESULTS_DIR")"
+            if [[ "$chain_xyz" == "0" ]]; then
+                ARCHIVE="${RESULTS_DIR}/trajectory.npz"
+            fi
         fi
+    else
+        echo "ERROR: results directory or .npz archive not found: $arg" >&2
+        exit 1
     fi
-else
-    echo "ERROR: results directory or .npz archive not found: $1" >&2
-    exit 1
+}
+
+parse_traj_id() {
+    local base
+    base="$(basename "$1")"
+    if [[ "$base" =~ results_chd_traj_([0-9]+) ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+resolve_results "$1"
+RESULTS_DIR1="$RESULTS_DIR"
+ARCHIVE1="$ARCHIVE"
+
+RESULTS_DIR2=""
+ARCHIVE2=""
+if [[ $# -eq 2 ]]; then
+    resolve_results "$2"
+    RESULTS_DIR2="$RESULTS_DIR"
+    ARCHIVE2="$ARCHIVE"
 fi
 
 TOPM="${TOPM:-200}"
@@ -71,17 +106,37 @@ if [[ ! "$TOPM" =~ ^[0-9]+$ || "$TOPM" -lt 1 ]]; then
     exit 1
 fi
 
+if [[ -n "$RESULTS_DIR2" ]]; then
+    OVERLAY_ALPHA="${OVERLAY_ALPHA:-0.65}"
+    if ! awk -v a="$OVERLAY_ALPHA" 'BEGIN { exit !(a ~ /^([0-9]+([.][0-9]+)?|[.][0-9]+)$/ && a+0 >= 0 && a+0 <= 1) }'; then
+        echo "ERROR: OVERLAY_ALPHA must be a number between 0 and 1 (got $OVERLAY_ALPHA)" >&2
+        exit 1
+    fi
+fi
+
 if [[ "$TIME_FILE" != /* ]]; then
     TIME_FILE="${REPO_ROOT}/${TIME_FILE}"
 fi
 
-base="$(basename "$RESULTS_DIR")"
-if [[ -z "${TRAJ:-}" ]]; then
-    if [[ "$base" =~ results_chd_traj_([0-9]+) ]]; then
-        TRAJ="${BASH_REMATCH[1]}"
-    else
-        echo "ERROR: cannot parse trajectory id from '${base}'." >&2
+traj_from_env=0
+if [[ -n "${TRAJ:-}" ]]; then
+    traj_from_env=1
+fi
+if [[ "$traj_from_env" -eq 0 ]]; then
+    if ! TRAJ="$(parse_traj_id "$RESULTS_DIR1")"; then
+        echo "ERROR: cannot parse trajectory id from '$(basename "$RESULTS_DIR1")'." >&2
         echo "       Name the directory results_chd_traj_<digits>... or set TRAJ." >&2
+        exit 1
+    fi
+fi
+if [[ -n "$RESULTS_DIR2" && "$traj_from_env" -eq 0 ]]; then
+    if ! traj2="$(parse_traj_id "$RESULTS_DIR2")"; then
+        echo "ERROR: cannot parse trajectory id from '$(basename "$RESULTS_DIR2")'." >&2
+        echo "       Name the directory results_chd_traj_<digits>... or set TRAJ." >&2
+        exit 1
+    fi
+    if [[ "$traj2" != "$TRAJ" ]]; then
+        echo "ERROR: trajectory id mismatch: $(basename "$RESULTS_DIR1") is traj ${TRAJ}, $(basename "$RESULTS_DIR2") is traj ${traj2}." >&2
         exit 1
     fi
 fi
@@ -101,46 +156,70 @@ if [[ "$missing" -ne 0 ]]; then
     exit 1
 fi
 
-ANALYSIS="${RESULTS_DIR}/analysis"
-mkdir -p "$ANALYSIS"
+ANALYSIS1="${RESULTS_DIR1}/analysis"
+mkdir -p "$ANALYSIS1"
 
-BOND_CSV="${ANALYSIS}/topM_geometry_bond-0-5_topM-${TOPM}.csv"
-DIH1_CSV="${ANALYSIS}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM}.csv"
-DIH2_CSV="${ANALYSIS}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM}.csv"
-PDF_OUT="${ANALYSIS}/figure.pdf"
+BOND_CSV="${ANALYSIS1}/topM_geometry_bond-0-5_topM-${TOPM}.csv"
+DIH1_CSV="${ANALYSIS1}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM}.csv"
+DIH2_CSV="${ANALYSIS1}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM}.csv"
+figure_name="figure_$(basename "$RESULTS_DIR1")"
+if [[ -n "$RESULTS_DIR2" ]]; then
+    figure_name="${figure_name}_comparison"
+fi
+PDF_OUT="${ANALYSIS1}/${figure_name}.pdf"
 OUTBASE="figure_trajectory"
 
+if [[ -n "$RESULTS_DIR2" ]]; then
+    ANALYSIS2="${RESULTS_DIR2}/analysis"
+    mkdir -p "$ANALYSIS2"
+    BOND_CSV2="${ANALYSIS2}/topM_geometry_bond-0-5_topM-${TOPM}.csv"
+    DIH1_CSV2="${ANALYSIS2}/topM_geometry_dihedral-0-1-4-5_topM-${TOPM}.csv"
+    DIH2_CSV2="${ANALYSIS2}/topM_geometry_dihedral-1-2-3-4_topM-${TOPM}.csv"
+fi
+
 echo "=== Trajectory analysis ==="
-echo "  results:  $RESULTS_DIR"
-echo "  analysis: $ANALYSIS"
+echo "  results:  $RESULTS_DIR1"
+echo "  analysis: $ANALYSIS1"
 echo "  traj:     $TRAJ"
 echo "  topM:     $TOPM"
 echo "  time:     $TIME_FILE"
-if [[ -n "$ARCHIVE" ]]; then
-    echo "  source:   $ARCHIVE"
+if [[ -n "$ARCHIVE1" ]]; then
+    echo "  source:   $ARCHIVE1"
 else
-    echo "  source:   xyz files in $RESULTS_DIR"
+    echo "  source:   xyz files in $RESULTS_DIR1"
+fi
+if [[ -n "$RESULTS_DIR2" ]]; then
+    echo "  overlay:  $RESULTS_DIR2"
+    echo "  alpha:    $OVERLAY_ALPHA"
+    if [[ -n "$ARCHIVE2" ]]; then
+        echo "  overlay source: $ARCHIVE2"
+    else
+        echo "  overlay source: xyz files in $RESULTS_DIR2"
+    fi
 fi
 
 run_geometry() {
+    local results_dir=$1
+    local archive=$2
+    local analysis=$3
+    shift 3
     local archive_args=()
-    if [[ -n "$ARCHIVE" ]]; then
-        archive_args+=(--archive "$ARCHIVE")
+    if [[ -n "$archive" ]]; then
+        archive_args+=(--archive "$archive")
     fi
-    "$PYTHON" "$REPO_ROOT/scripts/python/topM_geometry_statistics.py" "$RESULTS_DIR" \
+    "$PYTHON" "$REPO_ROOT/scripts/python/topM_geometry_statistics.py" "$results_dir" \
         --skip-closest --recompute --topM "$TOPM" \
         --time-units fs --time-origin 0 --time-file "$TIME_FILE" \
-        --output-dir "$ANALYSIS" \
+        --output-dir "$analysis" \
         "${archive_args[@]}" \
         "$@"
 }
 
-run_geometry --bond 0 5
-run_geometry --dihedral 0 1 4 5
-run_geometry --dihedral 1 2 3 4
-
-TARGET_GEOM_DIR="${REPO_ROOT}/xyz/target_traj${TRAJ}"
-"$PYTHON" - "$RESULTS_DIR" "$ARCHIVE" "$TOPM" "$TIME_FILE" "$ANALYSIS" "$REPO_ROOT" "$TARGET_GEOM_DIR" <<'PY'
+write_coords() {
+    local results_dir=$1
+    local archive=$2
+    local analysis=$3
+    "$PYTHON" - "$results_dir" "$archive" "$TOPM" "$TIME_FILE" "$analysis" "$REPO_ROOT" "$TARGET_GEOM_DIR" <<'PY'
 import os
 import sys
 
@@ -158,6 +237,26 @@ geom.write_coords_tables(
     target_dir=target_dir,
 )
 PY
+}
+
+reduce_one() {
+    local results_dir=$1
+    local archive=$2
+    local analysis=$3
+    run_geometry "$results_dir" "$archive" "$analysis" --bond 0 5
+    run_geometry "$results_dir" "$archive" "$analysis" --dihedral 0 1 4 5
+    run_geometry "$results_dir" "$archive" "$analysis" --dihedral 1 2 3 4
+    write_coords "$results_dir" "$archive" "$analysis"
+}
+
+TARGET_GEOM_DIR="${REPO_ROOT}/xyz/target_traj${TRAJ}"
+reduce_one "$RESULTS_DIR1" "$ARCHIVE1" "$ANALYSIS1"
+if [[ -n "$RESULTS_DIR2" ]]; then
+    echo "=== Overlay trajectory analysis ==="
+    echo "  results:  $RESULTS_DIR2"
+    echo "  analysis: $ANALYSIS2"
+    reduce_one "$RESULTS_DIR2" "$ARCHIVE2" "$ANALYSIS2"
+fi
 
 traj_num=$((10#$TRAJ))
 case "$traj_num" in
@@ -186,6 +285,15 @@ case "$traj_num" in
 esac
 echo "  axes:     traj $TRAJ  Y1=[$Y1MIN,$Y1MAX] Y2=[$Y2MIN,$Y2MAX] Y3=[$Y3MIN,$Y3MAX]"
 
+if [[ -n "$RESULTS_DIR2" ]]; then
+    export BOND_DIH_OVERLAY1="$BOND_CSV2"
+    export BOND_DIH_OVERLAY2="$DIH1_CSV2"
+    export BOND_DIH_OVERLAY3="$DIH2_CSV2"
+    export OVERLAY_ALPHA
+else
+    unset BOND_DIH_OVERLAY1 BOND_DIH_OVERLAY2 BOND_DIH_OVERLAY3
+fi
+
 W=4 H=4 RELH1=0.33 RELH2=0.33 RELH3=0.34 \
 MLEFT=0.12 \
 YLABEL_OFFSETX=1.2 Y1LABEL_OFFSET=0.4 Y2LABEL_OFFSET=-0.7 Y3LABEL_OFFSET=-0.7 \
@@ -212,7 +320,7 @@ Y3LABEL='$\phi_{\ce{C2C3C4C5}}\\ (^\circ)$' \
 
 for ext in tex aux log; do
     if [[ -f "${REPO_ROOT}/${OUTBASE}.${ext}" ]]; then
-        mv -f "${REPO_ROOT}/${OUTBASE}.${ext}" "$ANALYSIS/"
+        mv -f "${REPO_ROOT}/${OUTBASE}.${ext}" "$ANALYSIS1/"
     fi
 done
 rm -f "${REPO_ROOT}/${OUTBASE}.pdf"
