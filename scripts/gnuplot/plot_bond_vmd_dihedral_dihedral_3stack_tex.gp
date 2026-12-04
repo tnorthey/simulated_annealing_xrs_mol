@@ -326,9 +326,12 @@ if (SHADEDERRORS2B != 0) E2B = "'".DATA2B."'".SKD."using xcol:(".YLO2B."):(".YHI
 if (SHADEDERRORS3  != 0) E3  = "'".DATA3 ."'".SKD."using xcol:(".YLO3 ."):(".YHI3 .") with filledcurves lc rgb COL3  fs transparent solid SHADE_ALPHA noborder notitle"
 if (SHADEDERRORS3B != 0) E3B = "'".DATA3B."'".SKD."using xcol:(".YLO3B."):(".YHI3B.") with filledcurves lc rgb COL3B fs transparent solid SHADE_ALPHA noborder notitle"
 
-P2A = E2  .", '".DATA2 ."'".SKD."using xcol:(".YEXPR2 .") with @PLOT_WITHD ls 21 lc rgb COL2 title NAME2A"
+# PS_FRONT overrides only the first-directory points. The overlay keeps the linestyle size.
+PSFRONT = ""
+if (exists("PS_FRONT")) PSFRONT = " ps ".sprintf("%g", PS_FRONT+0)
+P2A = E2  .", '".DATA2 ."'".SKD."using xcol:(".YEXPR2 .") with @PLOT_WITHD ls 21".PSFRONT." lc rgb COL2 title NAME2A"
 P2B = E2B .", '".DATA2B."'".SKD."using xcol:(".YEXPR2B.") with @PLOT_WITHDB ls 22 lc rgb COL2B title NAME2B"
-P3A = E3  .", '".DATA3 ."'".SKD."using xcol:(".YEXPR3 .") with @PLOT_WITHD ls 31 lc rgb COL3 title NAME3A"
+P3A = E3  .", '".DATA3 ."'".SKD."using xcol:(".YEXPR3 .") with @PLOT_WITHD ls 31".PSFRONT." lc rgb COL3 title NAME3A"
 P3B = E3B .", '".DATA3B."'".SKD."using xcol:(".YEXPR3B.") with @PLOT_WITHDB ls 32 lc rgb COL3B title NAME3B"
 
 E2O = "'".DATA2O."'".SKD."using xcol:(".YEXPR2."):sdAcol with yerrorbars lw eblw2 lc rgb COL2O pt -1 notitle"
@@ -338,10 +341,10 @@ if (SHADEDERRORS3 != 0) E3O = "'".DATA3O."'".SKD."using xcol:(".YLO3."):(".YHI3.
 P2O = E2O.", '".DATA2O."'".SKD."using xcol:(".YEXPR2.") with @PLOT_WITHD ls 21 lc rgb COL2O title NAME2O"
 P3O = E3O.", '".DATA3O."'".SKD."using xcol:(".YEXPR3.") with @PLOT_WITHD ls 31 lc rgb COL3O title NAME3O"
 
-P2_CMD = "plot ".P2A.(HAS2O ? ", ".P2O : "").(HAS2B ? ", ".P2B : "")
-P3_CMD = "plot ".P3A.(HAS3O ? ", ".P3O : "").(HAS3B ? ", ".P3B : "")
+P2_CMD = "plot ".(HAS2O ? P2O.", " : "").P2A.(HAS2B ? ", ".P2B : "")
+P3_CMD = "plot ".(HAS3O ? P3O.", " : "").P3A.(HAS3B ? ", ".P3B : "")
 
-# Panel 1: opaque results, then the same series at OVERLAY_ALPHA, then VMD.
+# Panel 1: second directory first, then the first directory, then VMD.
 UX = "(column(CX)*CSV_TSCALE+CSV_TOFF)"
 UY = "(column(CYm))"
 US = "(column(CYs))"
@@ -349,11 +352,12 @@ if (SHADEDERRORS1) E1 = "'".DATA1."' using ".UX.":(".UY."-".US."):(".UY."+".US."
 if (!SHADEDERRORS1) E1 = "'".DATA1."' using ".UX.":".UY.":".US." with yerrorbars lw eblw1 lc rgb COL1 pt -1 notitle"
 if (SHADEDERRORS1) E1O = "'".DATA1O."' using ".UX.":(".UY."-".US."):(".UY."+".US.") with filledcurves lc rgb COL1 fs transparent solid SHADE_ALPHA_O noborder notitle"
 if (!SHADEDERRORS1) E1O = "'".DATA1O."' using ".UX.":".UY.":".US." with yerrorbars lw eblw1 lc rgb COL1O pt -1 notitle"
-C1  = "'".DATA1."' using ".UX.":".UY." with @PLOT_WITH1 ls 11 lc rgb COL1 title NAME1"
+C1  = "'".DATA1."' using ".UX.":".UY." with @PLOT_WITH1 ls 11".PSFRONT." lc rgb COL1 title NAME1"
 C1O = "'".DATA1O."' using ".UX.":".UY." with @PLOT_WITH1 ls 11 lc rgb COL1O title NAME1O"
 VMD_CLAUSE = "'".DATA_VMD."' using (column(CXv)*VMD_TSCALE+VMD_TOFF):(column(CYv)) with @PLOT_WITH2 ls 12 lc rgb COL2 title NAME2"
-P1_CMD = "plot ".E1.", ".C1
-if (HAS1O) P1_CMD = P1_CMD.", ".E1O.", ".C1O
+P1_CMD = "plot "
+if (HAS1O) P1_CMD = P1_CMD.E1O.", ".C1O.", "
+P1_CMD = P1_CMD.E1.", ".C1
 if (HAS_VMD) P1_CMD = P1_CMD.", ".VMD_CLAUSE
 
 # ---- Styling (before multiplot; bond uses unset separator) ----
