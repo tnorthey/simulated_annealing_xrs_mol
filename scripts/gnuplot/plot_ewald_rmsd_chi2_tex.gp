@@ -29,7 +29,9 @@ set mytics 10
 set xtics XTIC
 set mxtics 2
 set xlabel "RMSD (\\AA)" offset 0,0.4
-set ylabel "$\\chi^2$" offset 1.5,0
+# YLABEL_DX: the paper trims the left edge, so the label sits further in than usual.
+if (!exists("YLABEL_DX")) YLABEL_DX = 3.0
+set ylabel "$\\chi^2$" offset YLABEL_DX,0
 if (exists("XMIN") && exists("XMAX")) set xrange [XMIN+0.0 : XMAX+0.0]
 if (exists("YMIN") && exists("YMAX")) set yrange [YMIN+0.0 : YMAX+0.0]
 if (!exists("KEYPOS")) KEYPOS = "top left"
@@ -37,8 +39,9 @@ if (!exists("KEYPOS")) KEYPOS = "top left"
 if (!exists("KEYWIDTH")) KEYWIDTH = -2
 eval "set key " . KEYPOS . " opaque box spacing 1.6 width " . sprintf("%d", KEYWIDTH)
 
-CUTLABEL = sprintf("%g", CHI2_CUT)
+# CUTKEY: legend entry of the filled points (default "R_j^(chi^2 < CHI2_CUT) in S").
+if (!exists("CUTKEY")) CUTKEY = '$\bm{R}_j^{(\chi^2 < ' . sprintf("%g", CHI2_CUT) . ')} \in \mathcal{S}$'
 plot DATA u 2:1 w p pt 6 ps 1.1 lw 3 lc rgb '#a2142f' t '$\bm{R}_j \in \mathcal{S}$', \
      DATA u 2:($1 < CHI2_CUT ? $1 : 1/0) w p pt 7 ps 0.7 lc rgb '#0072bd' \
-         t '$\bm{R}_j^{(\chi^2 < ' . CUTLABEL . ')} \in \mathcal{S}$'
+         t CUTKEY
 print sprintf("Wrote %s.tex", OUTBASE)

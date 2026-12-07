@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Every number the oriented Ewald-sphere section of the paper quotes, from one results dir.
 
-Usage: ewald_text_numbers.py RESULTS_DIR [--chi2-cut 0.5] [--target xyz/target_20.xyz]
+Usage: ewald_text_numbers.py RESULTS_DIR [--chi2-cut 0.5 | --lowest-quartile]
+                             [--target xyz/target_20.xyz]
 Reads RESULTS_DIR/20_*.xyz (run_chd_ewald.sh output; comment line: chi^2, RMSD, ...,
 field 8 = Phi). RMSD is recomputed here (carbon Kabsch to the target): signal-only (Phi = 0)
 CPU fits write 0 in the comment-line RMSD field. Prints the two LaTeX rows of tab:ewald_median_rmsd_c1c6_dihedral and a
 labelled checklist: |S|, structures per Phi, chi^2 distribution, and the medians and full
 ranges of the carbon Kabsch RMSD, C1-C6 and the two ring torsions for chi^2 < cut.
+--lowest-quartile selects the ceil(n/4) lowest-chi^2 structures instead; the cut is then
+the midpoint between the last selected chi^2 and the next, printed as [quartile] cut=.
 """
 import argparse
 import glob
@@ -33,6 +36,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("results_dir")
     ap.add_argument("--chi2-cut", type=float, default=0.5)
+    ap.add_argument("--lowest-quartile", action="store_true",
+                    help="select the ceil(n/4) lowest-chi^2 structures (overrides --chi2-cut)")
     ap.add_argument("--target", default="")
     ap.add_argument("--write-dat", default="",
                     help="also write 'chi2 rmsd' rows (recomputed carbon Kabsch RMSD) here")
@@ -56,6 +61,10 @@ def main():
     arr = np.asarray(rows)
     if a.write_dat:
         np.savetxt(a.write_dat, arr[:, :2], fmt="%.8f")
+    if a.lowest_quartile:
+        s = np.sort(arr[:, 0])
+        k = -(-len(s) // 4)
+        a.chi2_cut = 0.5 * (s[k - 1] + s[k])
     sel = arr[arr[:, 0] < a.chi2_cut]
     tg = geometry(tx)
 
@@ -68,12 +77,15 @@ def main():
 
     r, b, d1, d2 = lin(sel[:, 1]), lin(sel[:, 2]), circ(sel[:, 3]), circ(sel[:, 4])
     print(f"% tab:ewald_median_rmsd_c1c6_dihedral rows (chi^2 < {a.chi2_cut:g}, n = {len(sel)})")
-    print(f"{r[0]:.2f} & {b[0]:.2f} & {d1[0]:.1f} & {d2[0]:.1f} \\\\")
-    print(f"\\footnotesize({r[1]:.2f}, {r[2]:.2f}) & \\footnotesize({b[1]:.2f}, {b[2]:.2f}) & "
+    print(f"{r[0]:.3f} & {b[0]:.2f} & {d1[0]:.1f} & {d2[0]:.1f} \\\\")
+    print(f"\\footnotesize({r[1]:.3f}, {r[2]:.3f}) & \\footnotesize({b[1]:.2f}, {b[2]:.2f}) & "
           f"\\footnotesize({d1[1]:.1f}, {d1[2]:.1f}) & \\footnotesize({d2[1]:.1f}, {d2[2]:.1f}) \\\\")
     print()
     counts = Counter(round(p, 4) for p in phis)
     chi = arr[:, 0]
+    if a.lowest_quartile:
+        print(f"[quartile] lowest {len(sel)} of {len(arr)}: chi2 {sel[:, 0].min():.3g} to "
+              f"{sel[:, 0].max():.3g}; cut={a.chi2_cut:.6g}")
     print(f"[S] |S| = {len(arr)} structures in {a.results_dir}")
     print("[S] per Phi: " + ", ".join(f"{k:g}: {v}" for k, v in sorted(counts.items(),
                                                                        reverse=True)))
