@@ -89,12 +89,12 @@ noise_data_file = "data/noise.dat"
 # ============================================================================
 [simulated_annealing_params]
 sa_starting_temp = 1.0
-sa_nsteps = 8000
+sa_nsteps = 4000
 greedy_algorithm_bool = true
-ga_nsteps = 4000
-sa_step_size = 0.024
-ga_step_size = 0.024
-nrestarts = 1
+ga_nsteps = 2000
+sa_step_size = 0.025
+ga_step_size = 0.025
+nrestarts = 2
 ntotalruns = 1
 bonds_bool = true
 angles_bool = true
@@ -115,7 +115,7 @@ nmodes = 36
 hydrogen_mode_range = [28, 36]
 sa_mode_range = [0, 36]
 ga_mode_range = [0, 36]
-bond_ignore_array = []
+bond_ignore_array = [[0, 5]]
 angle_ignore_array = []
 torsion_ignore_array = []
 rmsd_indices = [0, 1, 2, 3, 4, 5]
