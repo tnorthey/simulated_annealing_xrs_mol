@@ -78,7 +78,7 @@ class Annealing:
                 theta0_arr, k_theta_arr,
                 torsion_atom1_idx_arr, torsion_atom2_idx_arr,
                 torsion_atom3_idx_arr, torsion_atom4_idx_arr,
-                delta0_arr, k_delta_arr,
+                delta0_arr, k_delta_arr, n_tors_arr,
             ) = self._param_arrays
             nbonds, nangles, ntorsions = (
                 len(r0_arr), len(theta0_arr), len(delta0_arr),
@@ -104,6 +104,14 @@ class Annealing:
             torsion_atom4_idx_arr = torsion_param_array[:, 3].astype(int)
             delta0_arr = torsion_param_array[:, 4]
             k_delta_arr = torsion_param_array[:, 5]
+            # Periodicity n (column 6) for k[1 + cos(n*phi - delta)];
+            # arrays without the column (6 columns) use n = 1.
+            if torsion_param_array.shape[1] > 6:
+                n_tors_arr = np.ascontiguousarray(
+                    torsion_param_array[:, 6], dtype=np.float64
+                )
+            else:
+                n_tors_arr = np.ones(torsion_param_array.shape[0], dtype=np.float64)
             ntorsions = len(delta0_arr)
             self._param_cache_key = _param_key
             self._param_arrays = (
@@ -112,7 +120,7 @@ class Annealing:
                 theta0_arr, k_theta_arr,
                 torsion_atom1_idx_arr, torsion_atom2_idx_arr,
                 torsion_atom3_idx_arr, torsion_atom4_idx_arr,
-                delta0_arr, k_delta_arr,
+                delta0_arr, k_delta_arr, n_tors_arr,
             )
         ##=#=#=# DEFINITIONS #=#=#=##
         natoms = starting_xyz.shape[0]  # number of atoms
@@ -513,7 +521,7 @@ class Annealing:
                         torsion = np.arctan2(y, x)
 
                         torsion_contrib += k_delta_arr[i_tors] * (
-                            1 + np.cos(torsion - delta0_arr[i_tors])
+                            1 + np.cos(n_tors_arr[i_tors] * torsion - delta0_arr[i_tors])
                         )
 
                 ### combine x-ray and bonding, angular contributions
@@ -704,6 +712,7 @@ class Annealing:
             k_theta_xp = _as_backend_array(xp, k_theta_arr, xp.float64)
             delta0_xp = _as_backend_array(xp, delta0_arr, xp.float64)
             k_delta_xp = _as_backend_array(xp, k_delta_arr, xp.float64)
+            n_tors_xp = _as_backend_array(xp, n_tors_arr, xp.float64)
 
             inv_nsteps = 1.0 / nsteps
             inv_qlen = 1.0 / qlen
@@ -894,7 +903,13 @@ class Annealing:
                     torsion_angles = xp.arctan2(y_t, x_t)
                     torsion_contrib = xp.sum(
                         k_delta_xp[xp.newaxis, :]
-                        * (1 + xp.cos(torsion_angles - delta0_xp[xp.newaxis, :])),
+                        * (
+                            1
+                            + xp.cos(
+                                n_tors_xp[xp.newaxis, :] * torsion_angles
+                                - delta0_xp[xp.newaxis, :]
+                            )
+                        ),
                         axis=1,
                     )
 

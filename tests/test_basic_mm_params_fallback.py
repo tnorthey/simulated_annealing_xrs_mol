@@ -49,7 +49,7 @@ C  4.620  0.100  0.000
 
         assert p.bond_param_array.shape[1] == 4
         assert p.angle_param_array.shape[1] == 5
-        assert p.torsion_param_array.shape[1] == 6
+        assert p.torsion_param_array.shape[1] == 7  # i, j, k, l, delta, k, n
 
         assert p.bond_param_array.shape[0] >= 1
     finally:

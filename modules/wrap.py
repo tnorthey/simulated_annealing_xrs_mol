@@ -21,6 +21,7 @@ import modules.x as xray
 import modules.sa as sa
 import modules.analysis as analysis
 import modules.trajectory_archive as trajectory_archive
+import modules.mm_energy as mm_energy
 
 # Optional heavy dependencies (OpenFF / sampling / PySCF wrapper)
 try:
@@ -589,11 +590,13 @@ def _extract_params_from_geometry_light(atomlist, xyz: np.ndarray):
                 if key in torsion_set or key_rev in torsion_set:
                     continue
                 torsion_set.add(key)
-                # analysis.new_dihedral returns degrees; SA expects radians
-                delta0_deg = analysis.new_dihedral((xyz[i], xyz[j], xyz[k], xyz[l]))
-                delta0 = float(np.deg2rad(delta0_deg))
-                torsion_params.append((i, j, k, l, delta0, K_TORSION))
-    torsion_param_array = np.asarray(torsion_params, dtype=np.float64).reshape((-1, 6))
+                # analysis.new_dihedral returns degrees in the SA-kernel sign convention.
+                # The kernel evaluates k[1 + cos(n*phi - delta)]; with n = 1 its minimum
+                # is at phi = delta + pi, so delta = phi_start + pi restrains to the start.
+                phi0 = float(np.deg2rad(analysis.new_dihedral((xyz[i], xyz[j], xyz[k], xyz[l]))))
+                delta0 = float(np.arctan2(np.sin(phi0 + np.pi), np.cos(phi0 + np.pi)))
+                torsion_params.append((i, j, k, l, delta0, K_TORSION, 1.0))
+    torsion_param_array = np.asarray(torsion_params, dtype=np.float64).reshape((-1, 7))
 
     return bond_param_array, angle_param_array, torsion_param_array
 
@@ -731,7 +734,10 @@ class Wrapper:
 
         def _postprocess_param_arrays(bond_param_array, angle_param_array, torsion_param_array):
             """
-            Apply ignore masks and update torsion deltas.
+            Apply ignore masks (with the ignored-bond cascade) and hydrogen scaling.
+
+            Torsion phases are used as parametrised: OpenFF (delta, n) on the SDF
+            route, and delta = phi_start + pi with n = 1 on the geometry routes.
 
             This is shared by the "basic" geometry method and the SDF->geometry fallback.
             """
@@ -808,10 +814,10 @@ class Wrapper:
 
             # Torsions
             if len(torsion_param_array) > 0:
-                if HAVE_OPENFF:
-                    torsion_param_array = _mm_params().update_torsion_deltas(
-                        torsion_param_array, xyz_start
-                    )
+                # No re-anchoring to the starting structure: the old re-anchoring
+                # dropped the periodicity and flipped the sign convention, which put
+                # each torsion term's maximum near the starting torsion.
+                torsion_param_array = mm_energy.with_periodicity_column(torsion_param_array)
                 n_before = len(torsion_param_array)
                 mask = np.ones(n_before, dtype=bool)
                 for i, j, k, l in p.torsion_ignore_array:
@@ -1062,14 +1068,15 @@ class Wrapper:
             )
         )
 
-        # Get the torsions and params
+        # Get the torsions and params: OpenFF phase, barrier and periodicity, used as is
         (
             atom1_idx_array,
             atom2_idx_array,
             atom3_idx_array,
             atom4_idx_array,
             torsion_rad_array,
-            k_kcal_per_rad2_array,
+            k_kcal_per_mol_array,
+            periodicity_array,
         ) = _mm_params().extract_periodic_torsions(openmm_system)
         torsion_param_array = np.column_stack(
             (
@@ -1078,7 +1085,8 @@ class Wrapper:
                 atom3_idx_array,
                 atom4_idx_array,
                 torsion_rad_array,
-                k_kcal_per_rad2_array,
+                k_kcal_per_mol_array,
+                periodicity_array,
             )
         )
 

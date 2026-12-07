@@ -207,7 +207,8 @@ def compute_classical_energy(xyz, bond_params, angle_params, torsion_params):
             x = np.dot(v, w)
             y = np.dot(np.cross(b1n, v), w)
             phi = np.arctan2(y, x)
-            energy += k_delta * (1.0 + np.cos(phi - delta0))
+            n_per = torsion_params[t, 6] if torsion_params.shape[1] > 6 else 1.0
+            energy += k_delta * (1.0 + np.cos(n_per * phi - delta0))
 
     return float(energy)
 

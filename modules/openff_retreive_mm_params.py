@@ -205,7 +205,9 @@ class Openff_retreive_mm_params:
         Returns:
             bond_param_array: [atom1_idx, atom2_idx, r0 (Å), k (kcal/mol/Å²)]
             angle_param_array: [atom1_idx, atom2_idx, atom3_idx, theta0 (rad), k (kcal/mol/rad²)]
-            torsion_param_array: [atom1_idx, atom2_idx, atom3_idx, atom4_idx, delta (rad), k (kcal/mol)]
+            torsion_param_array: [atom1_idx, atom2_idx, atom3_idx, atom4_idx, delta (rad), k (kcal/mol), n]
+                evaluated as k[1 + cos(n*phi - delta)]; here n = 1 and delta = phi_start + pi,
+                so each torsion term has its minimum at the starting geometry.
         """
         # Read XYZ if coordinates not provided
         if xyz_coords is None:
@@ -304,12 +306,15 @@ class Openff_retreive_mm_params:
                     w = b2 - np.dot(b2, b1_norm) * b1_norm
                     x = np.dot(v, w)
                     y = np.dot(np.cross(b1_norm, v), w)
-                    delta = np.arctan2(y, x)  # radians
+                    phi_start = np.arctan2(y, x)  # radians, SA-kernel sign convention
+                    # k[1 + cos(phi - delta)] is minimal at phi = delta + pi, so
+                    # delta = phi_start + pi restrains the torsion to the start.
+                    delta = np.arctan2(np.sin(phi_start + np.pi), np.cos(phi_start + np.pi))
                     # Generic torsion force constant (~1-5 kcal/mol)
                     k_torsion = 2.0  # kcal/mol
-                    torsion_list.append([k, i, j, l, delta, k_torsion])
+                    torsion_list.append([k, i, j, l, delta, k_torsion, 1.0])
         
-        torsion_param_array = np.array(torsion_list) if torsion_list else np.empty((0, 6))
+        torsion_param_array = np.array(torsion_list) if torsion_list else np.empty((0, 7))
         
         return bond_param_array, angle_param_array, torsion_param_array
 
@@ -798,7 +803,10 @@ class Openff_retreive_mm_params:
             atom3_idx_array (np.ndarray): Atom 3 indices
             atom4_idx_array (np.ndarray): Atom 4 indices
             angle_rad_array (np.ndarray): Phase angle (delta) in radians
-            k_kcal_per_rad2_array (np.ndarray): Torsion force constants in kcal/mol
+            k_kcal_per_rad2_array (np.ndarray): Torsion barrier heights k in kcal/mol
+            periodicity_array (np.ndarray): Periodicity n of each term
+
+        Each row is one OpenMM periodic torsion term, k[1 + cos(n*phi - delta)].
         """
         for i in range(system.getNumForces()):
             force = system.getForce(i)
@@ -814,6 +822,7 @@ class Openff_retreive_mm_params:
         atom4_list = []
         angle_list = []
         k_list = []
+        n_list = []
     
         for idx in range(torsion_force.getNumTorsions()):
             i, j, k, l, periodicity, phase, k_torsion = torsion_force.getTorsionParameters(idx)
@@ -826,6 +835,7 @@ class Openff_retreive_mm_params:
             # Store phase in radians and k in kcal/mol
             angle_list.append(phase.value_in_unit(unit.radian))
             k_list.append(k_torsion.value_in_unit(unit.kilocalories_per_mole))
+            n_list.append(int(periodicity))
     
         return (
             np.array(atom1_list, dtype=int),
@@ -833,10 +843,12 @@ class Openff_retreive_mm_params:
             np.array(atom3_list, dtype=int),
             np.array(atom4_list, dtype=int),
             np.array(angle_list),
-            np.array(k_list)
+            np.array(k_list),
+            np.array(n_list, dtype=float),
         )
 
     def torsion_angle(self, a, b, c, d):
+        """Dihedral a-b-c-d in radians, IUPAC sign convention (as OpenMM and the SA kernel)."""
         b1 = b - a
         b2 = c - b
         b3 = d - c
@@ -852,25 +864,30 @@ class Openff_retreive_mm_params:
         x = np.dot(n1, n2)
         y = np.dot(m1, n2)
     
-        return np.arctan2(y, x)  # radians
+        return -np.arctan2(y, x)  # radians; minus sign gives the IUPAC/OpenMM convention
 
 
     def update_torsion_deltas(self, torsion_param_array, xyz):
-        """
-        torsion_param_array: np.array with columns:
-            atom1_idx, atom2_idx, atom3_idx, atom4_idx, delta (rad), k (kcal/rad²)
-        xyz: xyz coordinates, shape (N, 3)
-        """
-    
-        for row in torsion_param_array:
-            i, j, k, l = map(int, row[:4])
-    
-            # OpenMM's internal torsion computation
-            angle = self.torsion_angle(
-                xyz[i, :], xyz[j, :], xyz[k, :], xyz[l, :]
-            )
+        """Re-anchor every torsion term as a single-cosine restraint centred on xyz.
 
-            row[4] = angle  # overwrite delta with xyz torsions
-    
-        return torsion_param_array
+        Not used by the SA set-up any more (OpenFF phases and periodicities are used as
+        parametrised); kept for scripts that want a geometry-centred torsion restraint.
+
+        torsion_param_array: rows [i, j, k, l, delta (rad), k (kcal/mol)(, n)]
+        xyz: coordinates, shape (N, 3)
+
+        Returns a 7-column array with n = 1 and delta = phi(xyz) + pi, so that
+        k[1 + cos(n*phi - delta)] is minimal (zero) at phi(xyz).
+        """
+        arr = np.array(torsion_param_array, dtype=np.float64, copy=True)
+        if arr.ndim != 2 or arr.shape[0] == 0:
+            return np.zeros((0, 7), dtype=np.float64)
+        if arr.shape[1] < 7:
+            arr = np.column_stack((arr[:, :6], np.ones(arr.shape[0])))
+        for row in arr:
+            i, j, k, l = map(int, row[:4])
+            phi = self.torsion_angle(xyz[i, :], xyz[j, :], xyz[k, :], xyz[l, :])
+            row[4] = np.arctan2(np.sin(phi + np.pi), np.cos(phi + np.pi))
+            row[6] = 1.0
+        return arr
 
