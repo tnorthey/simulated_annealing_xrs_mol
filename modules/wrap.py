@@ -2072,6 +2072,8 @@ class Wrapper:
 
             ### analysis on xyz_best
             # In signal-only mode, skip geometry/HF analysis entirely.
+            # Per-chain outputs (multi-chain block below) use this in every mode.
+            rmsd_target_bool = True
             if signal_only_mode:
                 bond_distance = 0.0
                 angle_degrees = 0.0
@@ -2095,7 +2097,6 @@ class Wrapper:
                 p2 = np.array(xyz_best[p.dihedral_indices[2], :])
                 p3 = np.array(xyz_best[p.dihedral_indices[3], :])
                 dihedral = analysis.new_dihedral((p0, p1, p2, p3))
-                rmsd_target_bool = True
                 if rmsd_target_bool:
                     # rmsd compared to target
                     # Kabsch rotation to target
