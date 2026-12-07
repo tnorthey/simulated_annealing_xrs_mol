@@ -100,12 +100,13 @@ def _kabsch_rotation(P: np.ndarray, Q: np.ndarray) -> np.ndarray:
     Returns rotation matrix R such that (P @ R) best matches Q in least squares sense.
     P and Q should already be centered.
     """
+    # For row vectors the minimiser is R = U diag(1, 1, d) Vt with H = U S Vt and
+    # d = sign(det(U Vt)) (proper rotation, no reflection), as in mol.rmsd_kabsch.
+    # Vt.T @ U.T is its inverse and rotates P away from Q.
     H = P.T @ Q
     U, S, Vt = np.linalg.svd(H)
-    R = Vt.T @ U.T
-    if np.linalg.det(R) < 0:
-        Vt[-1, :] *= -1.0
-        R = Vt.T @ U.T
+    d = 1.0 if np.linalg.det(U @ Vt) >= 0.0 else -1.0
+    R = U @ np.diag([1.0, 1.0, d]) @ Vt
     return R
 
 
