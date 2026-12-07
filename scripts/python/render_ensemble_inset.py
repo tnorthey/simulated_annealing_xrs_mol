@@ -8,9 +8,12 @@ the midpoint of atoms VIEW_DOWN (default C1 and C6) at the bottom. Carbons are g
 hydrogens silver, as in the published single-target insets.
 
 Usage:
-  render_ensemble_inset.py --target T.xyz --out inset.png [--chi2-max 1e-3] XYZ [XYZ ...]
+  render_ensemble_inset.py --target T.xyz --out inset.png [--chi2-max 1e-3]
+      [--sphere-scale S] [--bond-radius B] XYZ [XYZ ...]
 XYZ files may be globs; *_target.xyz and *_mean.xyz are skipped. With --chi2-max, only
 structures whose comment-line chi^2 (field 1) is below the cut are drawn.
+The target's VMD CPK sphere scale and bond radius (A) are kept small enough that the
+ensemble lines stay visible through the ball and stick.
 """
 import argparse
 import glob
@@ -68,6 +71,10 @@ def main():
     ap.add_argument("--align", default="0,1,2,3,4,5")
     ap.add_argument("--view-down", default="0,5")
     ap.add_argument("--size", type=int, default=900, help="render width and height (px)")
+    ap.add_argument("--sphere-scale", type=float, default=0.45,
+                    help="VMD CPK sphere scale of the target (0.9 before Dec 2026)")
+    ap.add_argument("--bond-radius", type=float, default=0.15,
+                    help="VMD CPK bond radius of the target, A (0.32 before Dec 2026)")
     ap.add_argument("--vmd", default=shutil.which("vmd") or "vmd")
     a = ap.parse_args()
     idx = [int(i) for i in a.align.split(",")]
@@ -115,7 +122,7 @@ mol new {tmp}/ensemble.xyz type xyz waitfor all
 mol modstyle 0 0 Lines 1.0
 mol drawframes 0 0 {{0:{len(frames_v) - 1}}}
 mol new {tmp}/target.xyz type xyz waitfor all
-mol modstyle 0 1 CPK 0.9 0.32 24 24
+mol modstyle 0 1 CPK {a.sphere_scale} {a.bond_radius} 24 24
 mol modmaterial 0 1 Opaque
 display resetview
 display resize {a.size} {a.size}

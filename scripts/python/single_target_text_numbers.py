@@ -8,7 +8,8 @@ Prints the LaTeX rows of tab:isotropic_median_rmsd_c1c6_dihedral (same code path
 xyz_ensemble_stats.py --rmsd-indices 0,1,2,3,4,5 --chi2-ratio 0.25 --print-tex-rows)
 and a labelled checklist: subset sizes and cuts, medians and full ranges (RMSD = carbon
 Kabsch RMSD to the target, as on the xyz comment line), the chi^2 < 1e-3 sets drawn in
-the insets, and the x-ray fit closest to chi^2 = 1e-3.
+the insets (with the RMSD of their hydrogens after the same alignment on the ring carbons),
+the x-ray fit closest to chi^2 = 1e-3, and the hydrogen-to-carbon atomic-factor ratio.
 """
 import argparse
 import glob
@@ -20,12 +21,23 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import xyz_ensemble_stats as xs  # noqa: E402
+from modules.x import Xray  # noqa: E402  (repo root put on sys.path by xyz_ensemble_stats)
 
 RING = [0, 1, 2, 3, 4, 5]
 CLOSED_A = 1.7    # C1-C6 below this (A) counts as a closed ring
 HIGH_CHI2 = 0.1   # fits above this chi^2 are reported as not converged onto the signal
 SERIES = [(4, "closed", "None"), (4, "open", r"\ce{C1-C6}"),
           (8, "closed", "None"), (8, "open", r"\ce{C1-C6}")]
+
+
+def rmsd_ring_frame(x, ref, idx):
+    """RMSD of atoms idx after Kabsch-aligning x onto ref on the RING carbons (as in the insets)."""
+    a = x[RING] - x[RING].mean(axis=0)
+    b = ref[RING] - ref[RING].mean(axis=0)
+    u, _s, vt = np.linalg.svd(a.T @ b)
+    r = u @ np.diag([1.0, 1.0, np.sign(np.linalg.det(u @ vt))]) @ vt
+    y = (x - x[RING].mean(axis=0)) @ r + ref[RING].mean(axis=0)
+    return float(np.sqrt(np.mean(np.sum((y[idx] - ref[idx]) ** 2, axis=1))))
 
 
 def load(d):
@@ -35,13 +47,17 @@ def load(d):
     if target is None:
         raise SystemExit(f"no unique *_target.xyz in {d}")
     files = xs.exclude_target(files, target)
-    _n, _a, tx = xs.read_xyz(target)
+    _n, tatoms, tx = xs.read_xyz(target)
+    hyd = [i for i, el in enumerate(tatoms) if str(el).strip() == "H"]
     rows = []
     for p in files:
         _n, _a, x = xs.read_xyz(p)
         g = xs.compute_geometry(x, [xs.TEX_BOND],
                                 [xs.TEX_DIHEDRAL_C1C2C5C6, xs.TEX_DIHEDRAL_C2C3C4C5])
-        rows.append([xs.comment_chi2(p), xs.kabsch_rmsd(x, tx, RING), *g])
+        # columns: chi^2, RMSD (carbons), C1-C6, two torsions, RMSD of the hydrogens and
+        # (check) of the carbons, both after alignment on the ring carbons
+        rows.append([xs.comment_chi2(p), xs.kabsch_rmsd(x, tx, RING), *g,
+                     rmsd_ring_frame(x, tx, hyd), rmsd_ring_frame(x, tx, RING)])
     tg = xs.compute_geometry(tx, [xs.TEX_BOND],
                              [xs.TEX_DIHEDRAL_C1C2C5C6, xs.TEX_DIHEDRAL_C2C3C4C5])
     return np.asarray(rows), tg, files
@@ -108,10 +124,13 @@ def main():
             f"n(C1-C6 < 1.7 A, closed ring) = {int(np.sum(arr[:, 2] < 1.7))}",
             f"[q{q} {ring}] chi2 < {a.chi2_inset:g}: n={len(low)}"
             + (f", RMSD median {np.median(low[:, 1]):.2f} ({low[:, 1].min():.2f}, "
-               f"{low[:, 1].max():.2f}), C1-C6 median {np.median(low[:, 2]):.2f}"
+               f"{low[:, 1].max():.2f}), C1-C6 median {np.median(low[:, 2]):.2f}, "
+               f"hydrogen RMSD median {np.median(low[:, 5]):.2f} ({low[:, 5].min():.2f}, "
+               f"{low[:, 5].max():.2f})"
                if len(low) else ""),
             f"[q{q} {ring}] check: max |comment-line RMSD - recomputed carbon Kabsch RMSD| = "
-            f"{np.max(np.abs(rmsd_comment - arr[:, 1])):.1e}",
+            f"{np.max(np.abs(rmsd_comment - arr[:, 1])):.1e}; ring-frame carbon RMSD "
+            f"{np.max(np.abs(arr[:, 6] - arr[:, 1])):.1e}",
         ]
         # Ring-closed members of the quartile (C1-C6 < CLOSED_A), by chi^2 rank in the series.
         order = np.argsort(chi2)
@@ -148,6 +167,10 @@ def main():
         f"[target] C1-C6 {tgt[0]:.2f} A, phi_C1C2C5C6 {tgt[1]:.1f} deg, "
         f"phi_C2C3C4C5 {tgt[2]:.1f} deg",
     ]
+    xr = Xray()
+    lines.append("[form factors] f_H/f_C (IAM atomic factors, modules/x.py): " + ", ".join(
+        f"q={q:g}: {xr.atomic_factor(1, np.array([q]))[0] / xr.atomic_factor(6, np.array([q]))[0]:.3f}"
+        for q in (0.0, 4.0, 8.0)))
     print("% tab:isotropic_median_rmsd_c1c6_dihedral rows "
           f"(chi^2 <= quantile {a.chi2_ratio:g} of each series)")
     print("\n".join(tex))

@@ -18,6 +18,8 @@
 #   YMIN4/YMAX4, YMIN8/YMAX8 (chi^2 axis; default from the data),
 #   KEY_OPTS (appended to the gnuplot "set key"; default "samplen 0.5 width -6"),
 #   INSET_X, INSET_Y, INSET_W (inset lower-left corner and width as fractions of the figure),
+#   INSET_SPHERE, INSET_BOND (target's VMD CPK sphere scale and bond radius; default from
+#   render_ensemble_inset.py, 0.45 and 0.15 A),
 #   RESULTS_ROOT (directory holding the results_fig3_* directories; default this repo).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -94,6 +96,7 @@ for q in 4 8; do
     inset="inset_qmax${q}_open_${TAG}.png"
     TMPDIR="$TMP" "$PYTHON" "$REPO/scripts/python/render_ensemble_inset.py" \
         --target "$REPO/xyz/target_20.xyz" --chi2-max "$CHI2_INSET" --out "$TMP/$inset" \
+        ${INSET_SPHERE:+--sphere-scale "$INSET_SPHERE"} ${INSET_BOND:+--bond-radius "$INSET_BOND"} \
         "results_fig3_qmax${q}_open_${TAG}/*.xyz"
     cp "$TMP/$inset" "$OUT/$inset"
     cat > "$TMP/${base}_overlay.tex" <<EOF
