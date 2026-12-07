@@ -110,13 +110,12 @@ class Xyz:
         xyz_ -= xyz_.mean(axis=0)
         # Kabsch algorithm (no SciPy dependency)
         # Compute optimal rotation R that minimizes ||xyz R - xyz_||_F
+        # For row vectors the minimiser is R = U diag(1, 1, d) Vt with H = U S Vt
+        # and d = sign(det(U Vt)) (proper rotation, no reflection).
         H = xyz.T @ xyz_
         U, S, Vt = np.linalg.svd(H)
-        Rmat = Vt.T @ U.T
-        # Correct for right-handed coordinate system
-        if np.linalg.det(Rmat) < 0:
-            Vt[-1, :] *= -1.0
-            Rmat = Vt.T @ U.T
+        d = 1.0 if np.linalg.det(U @ Vt) >= 0.0 else -1.0
+        Rmat = U @ np.diag([1.0, 1.0, d]) @ Vt
         xyz_rot = xyz @ Rmat
         diff = xyz_rot - xyz_
         rmsd = np.sqrt(np.sum(diff * diff) / xyz.shape[0])

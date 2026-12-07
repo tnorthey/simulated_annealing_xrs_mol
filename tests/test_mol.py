@@ -151,6 +151,24 @@ class TestRMSD:
         rmsd, rot = self.xyz.rmsd_kabsch(coords1, coords2, indices)
         assert rmsd < 1e-6
 
+    def test_rmsd_kabsch_rotation_invariant(self):
+        """A rigidly rotated and translated copy has zero Kabsch RMSD, and the
+        returned rotation maps the (centred) first structure onto the second."""
+        rng = np.random.default_rng(1)
+        coords1 = rng.normal(size=(8, 3))
+        a, b, c = 0.7, -1.1, 2.3
+        rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        ry = np.array([[np.cos(b), 0, np.sin(b)], [0, 1, 0], [-np.sin(b), 0, np.cos(b)]])
+        rx = np.array([[1, 0, 0], [0, np.cos(c), -np.sin(c)], [0, np.sin(c), np.cos(c)]])
+        rot = rz @ ry @ rx
+        coords2 = coords1 @ rot.T + np.array([0.3, -2.0, 5.0])
+        indices = list(range(8))
+        rmsd, rmat = self.xyz.rmsd_kabsch(coords1, coords2, indices)
+        assert rmsd < 1e-10
+        aligned = (coords1 - coords1.mean(axis=0)) @ rmat
+        np.testing.assert_allclose(aligned, coords2 - coords2.mean(axis=0), atol=1e-10)
+        assert np.linalg.det(rmat) == pytest.approx(1.0)
+
 
 class TestMAPD:
     """Test MAPD calculations"""
