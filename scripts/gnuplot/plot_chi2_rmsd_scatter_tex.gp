@@ -151,10 +151,14 @@ set xlabel "RMSD (\\AA)" offset 0,0.4
 set mxtics 2
 
 set ytics ("" 10, "" 1, "" 0.1, "$10^{-2}$" 0.01, "$10^{-3}$" 0.001, "$10^{-4}$" 0.0001, "$10^{-5}$" 0.00001, "$10^{-6}$" 0.000001)
-set mytics 10 
+# YTICS_ALL=1 (via -e) also labels 10^{-1}, 10^0 and 10^1, for a range that extends above 0.1.
+if (exists("YTICS_ALL")) set ytics ("$10^{1}$" 10, "$10^{0}$" 1, "$10^{-1}$" 0.1, "$10^{-2}$" 0.01, "$10^{-3}$" 0.001, "$10^{-4}$" 0.0001, "$10^{-5}$" 0.00001, "$10^{-6}$" 0.000001)
+set mytics 10
 set ylabel "$\\chi^2$" offset 0,0
 
 if (SHOW_KEY) set key bottom right opaque nobox spacing 3.0 font ',10'
+# KEY_OPTS (via -e) is appended to "set key", e.g. KEY_OPTS='samplen 1 width -3' to narrow it.
+if (SHOW_KEY && exists("KEY_OPTS")) eval "set key " . KEY_OPTS
 if (!SHOW_KEY) unset key
 
 # Fixed ranges only when passed via -e (e.g. XMIN=0;XMAX=0.44;YMIN=5e-5;YMAX=5).
