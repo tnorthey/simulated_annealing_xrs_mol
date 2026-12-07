@@ -15,8 +15,6 @@ class Annealing:
     def __init__(self):
         # Populated by GPU batched runs (gpu_chains > 1).
         self.last_chain_results = None
-        # Cache for static host->device array conversions.
-        self._gpu_array_cache = {}
 
     def simulated_annealing_modes_ho(
         self,
@@ -64,14 +62,15 @@ class Annealing:
         # Clear stale results from prior invocations.
         self.last_chain_results = None
         ######## READ BOND/ANGLE PARAMS #######
-        # Cache derived arrays on self so their id()s stay stable across
-        # calls, allowing _as_backend_array to reuse GPU copies.
-        _param_key = (
-            id(bond_param_array), bond_param_array.shape,
-            id(angle_param_array), angle_param_array.shape,
-            id(torsion_param_array), torsion_param_array.shape,
-        )
-        if getattr(self, '_param_cache_key', None) == _param_key:
+        # Reuse the derived arrays only when the very same parameter objects
+        # are passed again. The cache holds references to them, so their ids
+        # cannot be recycled for other arrays while cached (an id()-only key
+        # could match a different, newer array).
+        _param_key = (bond_param_array, angle_param_array, torsion_param_array)
+        _param_prev = getattr(self, '_param_cache_key', None)
+        if _param_prev is not None and all(
+            a is b for a, b in zip(_param_prev, _param_key)
+        ):
             (
                 bond_atom1_idx_arr, bond_atom2_idx_arr, r0_arr, k_arr,
                 angle_atom1_idx_arr, angle_atom2_idx_arr, angle_atom3_idx_arr,
@@ -132,19 +131,21 @@ class Annealing:
         print_c_tuning_updates = bool(print_c_tuning_updates)
 
         def _as_backend_array(xp, arr, dtype=None):
-            """Convert to backend array, reusing cached static transfers when possible."""
+            """Convert to a backend array (a fresh host->device copy each call).
+
+            No cache: an earlier cache keyed on id(arr) returned stale device
+            arrays whenever CPython reused the id of a freed array for a new
+            array of the same shape (e.g. the per-call correction factor got the
+            previous phase's target function), which corrupted chi^2 for a whole
+            phase. This is called once per phase per array, so the copies cost
+            nothing measurable.
+            """
             xp_ndarray = getattr(xp, "ndarray", None)
             if xp_ndarray is not None and isinstance(arr, xp_ndarray):
                 if dtype is None:
                     return arr
                 return arr.astype(dtype, copy=False)
-            key = (id(xp), id(arr), str(dtype), getattr(arr, "shape", None))
-            cached = self._gpu_array_cache.get(key)
-            if cached is not None and cached.shape == getattr(arr, "shape", None):
-                return cached
-            out = xp.asarray(arr, dtype=dtype)
-            self._gpu_array_cache[key] = out
-            return out
+            return xp.asarray(arr, dtype=dtype)
         # nmodes = displacements.shape[0]  # number of displacement vectors
         # nmode_indices = len(mode_indices)
         # print((nmodes, nmode_indices))
@@ -174,19 +175,18 @@ class Annealing:
 
         ##=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=##
         ##=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=#=##
-        # Cache the shifted target_function and abs so the same numpy
-        # objects persist across calls → _as_backend_array cache hits.
-        _tf_key = (
-            id(target_function),
-            inelastic,
-            pcd_mode,
-            elastic_abi,
-            id(atomic_total),
-            id(compton),
-            id(reference_iam),
-            id(correction_factor_q),
+        # Reuse the shifted target_function and its abs only when the very same
+        # input objects (held by the cache, so their ids cannot be recycled)
+        # and flags are passed again.
+        _tf_objs = (target_function, atomic_total, compton, reference_iam,
+                    correction_factor_q)
+        _tf_key = (_tf_objs, (inelastic, pcd_mode, elastic_abi))
+        _tf_prev = getattr(self, '_tf_cache_key', None)
+        _tf_cached = (
+            _tf_prev is not None
+            and _tf_prev[1] == _tf_key[1]
+            and all(a is b for a, b in zip(_tf_prev[0], _tf_objs))
         )
-        _tf_cached = getattr(self, '_tf_cache_key', None) == _tf_key
         if _tf_cached:
             abs_target_function = self._abs_target_function
         else:
