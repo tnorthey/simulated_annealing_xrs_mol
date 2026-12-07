@@ -2179,6 +2179,10 @@ class Wrapper:
                     f_xray_best_all = f_xray_best_all.get()
                 else:
                     f_xray_best_all = np.asarray(f_xray_best_all)
+                f_best_all_np = chain_results.get("f_best_all", f_xray_best_all)
+                if hasattr(f_best_all_np, "get"):
+                    f_best_all_np = f_best_all_np.get()
+                f_best_all_np = np.asarray(f_best_all_np, dtype=np.float64).reshape(-1)
                 if not npz_mode:
                     print(
                         f"Writing outputs for {xyz_best_all.shape[0]} GPU chains "
@@ -2259,9 +2263,26 @@ class Wrapper:
                         else:
                             rmsd_chain, mapd_chain = 0.0, 0.0
                         e_mol_chain = 0.0  # per-chain HF not computed here
+                        # Prior diagnostics at the reported structure (kernel formulas):
+                        # f_best = chi2 + c * V_enabled, so c_eff = (f_best - chi2) / V_enabled.
+                        v_bond_chain, v_angle_chain, v_tors_chain = mm_energy.mm_energy_terms(
+                            xyz_chain, bond_param_array, angle_param_array, torsion_param_array
+                        )
+                        v_enabled_chain = (
+                            (v_bond_chain if p.bonds_bool else 0.0)
+                            + (v_angle_chain if p.angles_bool else 0.0)
+                            + (v_tors_chain if p.torsions_bool else 0.0)
+                        )
+                        f_best_chain = float(f_best_all_np[chain_idx])
+                        c_eff_chain = (
+                            (f_best_chain - f_xray_chain) / v_enabled_chain
+                            if v_enabled_chain > 0.0
+                            else 0.0
+                        )
     
                         header_str_chain = (
                             "%12.8f %12.8f %12.8f %12.8f %12.8f %12.8f %12.8f %12.8f"
+                            " %.10e %.10e %.10e %.10e %.10e"
                             % (
                                 f_xray_chain,
                                 rmsd_chain,
@@ -2271,16 +2292,25 @@ class Wrapper:
                                 e_mol_chain,
                                 mapd_chain,
                                 p.tuning_ratio_target_input,
+                                f_best_chain,
+                                v_bond_chain,
+                                v_angle_chain,
+                                v_tors_chain,
+                                c_eff_chain,
                             )
                         )
                         f_chain_str = ("%10.8f" % f_xray_chain).zfill(12)
                         base_stub = "%s_%s" % (run_id, f_chain_str)
+                        # Never overwrite: earlier passes may have written the same name.
                         count = filename_counts.get(base_stub, 0)
-                        filename_counts[base_stub] = count + 1
-                        if count == 0:
-                            file_stub = base_stub
-                        else:
-                            file_stub = "%s_dup%d" % (base_stub, count)
+                        while True:
+                            file_stub = (
+                                base_stub if count == 0 else "%s_dup%d" % (base_stub, count)
+                            )
+                            count += 1
+                            if not os.path.exists("%s/%s.xyz" % (p.results_dir, file_stub)):
+                                break
+                        filename_counts[base_stub] = count
                         m.write_xyz(
                             "%s/%s.xyz" % (p.results_dir, file_stub),
                             header_str_chain,

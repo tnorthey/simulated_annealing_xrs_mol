@@ -64,6 +64,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
+ORIG_ARGS=("$@")
 
 usage() {
     awk 'NR==1 {next} /^[^#]/ {exit} {sub(/^# ?/, ""); print}' "$0"
@@ -214,6 +215,28 @@ fi
 
 first_phi="${PHI_LIST[0]}"
 first_step=$(printf '%02d' "$((10#$STEP_START))")
+
+# Provenance: config, code version, local changes and code snapshot, once per invocation.
+PROV_DIR="${RESULTS_DIR}/provenance/$(date '+%Y%m%d_%H%M%S')"
+mkdir -p "$PROV_DIR"
+cp "$CONFIG" "$PROV_DIR/"
+{
+    echo "command: $0 ${ORIG_ARGS[*]:-}"
+    echo "started: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "host: $(hostname)"
+    echo "python: $(command -v "$PYTHON") ($("$PYTHON" --version 2>&1))"
+    for v in TRAJ PHI_VALUES EXCITATION QMAX QLEN STEP_START STEP_END TOP_N TRADIUS_FIRST \
+             TRADIUS_LATER GPU_CHAINS C_TUNING_INITIAL START_FROM_TRADIUS LOCAL_SEARCH \
+             STARTING_XYZ CONFIG EXTRA_RUN_PY_ARGS; do
+        echo "$v=${!v:-}"
+    done
+    echo "rng: chain pool picks and SA moves are not seeded (independent replicate)"
+} > "$PROV_DIR/run_info.txt"
+git -C "$REPO_ROOT" rev-parse HEAD > "$PROV_DIR/git_head.txt" 2>&1 || true
+git -C "$REPO_ROOT" status --short > "$PROV_DIR/git_status.txt" 2>&1 || true
+git -C "$REPO_ROOT" diff > "$PROV_DIR/git_diff.patch" 2>&1 || true
+tar czf "$PROV_DIR/code_snapshot.tar.gz" -C "$REPO_ROOT" \
+    modules run.py run_chd_trajectory.sh scripts/bash 2>/dev/null || true
 
 RUN_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
 SECONDS=0
